@@ -37,7 +37,7 @@ public class User {
     @Column(name="access_token",nullable=false,columnDefinition="TEXT")
     private String accessToken;
     @Column(name="token_scope",length=500)
-    private String tokenScope;
+    private String tokenScopes;
     @Column(name="created_at",nullable=false,updatable=false)
     private Instant createdAt;
 
