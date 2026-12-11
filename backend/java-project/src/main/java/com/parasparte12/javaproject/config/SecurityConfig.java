@@ -16,6 +16,8 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
 
+import com.parasparte12.javaproject.security.GithubOAuth2UserService;
+
 import lombok.RequiredArgsConstructor;
 
 @Configuration
@@ -23,7 +25,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-    private final GitHubOAuth2UserService gitHubOAuth2UserService;
+    private final GithubOAuth2UserService gitHubOAuth2UserService;
+  
 
     @Bean
     SecurityFilterChain securityFilterChain(
