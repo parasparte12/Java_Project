@@ -6,6 +6,7 @@ import GitHubIcon from "../components/GitHubIcon";
 import ModeToggle from "../components/ModeToggle";
 import { getGithubLoginUrl } from "../lib/api";
 import "./LoginPage.css";
+import { useCurrentUser } from "../hooks/useAuth";
 
 function AlertCircleIcon() {
   return (
@@ -47,9 +48,7 @@ export default function LoginPage() {
       ? rawNext
       : "/dashboard";
 
-  // Temporary stub, as in the tutorial. Replaced by a real useCurrentUser() later.
-  const user = null;
-  const isLoading = false;
+   const { data: user, isLoading } = useCurrentUser();
 
   useEffect(() => {
     if (user) {
