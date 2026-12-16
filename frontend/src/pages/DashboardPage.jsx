@@ -1,37 +1,15 @@
-import { Navigate } from "react-router-dom";
-
-import Spinner from "../components/Spinner";
-import { useCurrentUser, useLogout } from "../hooks/useAuth";
+import { AppShell } from "../components/AppShell";
+import { RequireAuth } from "../provider/RequireAuth";
 
 export default function DashboardPage() {
-  const { data: user, isLoading } = useCurrentUser();
-  const logout = useLogout();
-
-  if (isLoading) {
-    return (
-      <div style={{ display: "grid", minHeight: "100svh", placeItems: "center" }}>
-        <Spinner />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <Navigate to="/login?next=/dashboard" replace />;
-  }
-
   return (
-    <div style={{ padding: "2rem" }}>
-      <h1>Dashboard (placeholder)</h1>
-      <p>
-        Signed in as {user.displayName} (@{user.githubUsername})
-      </p>
-      <button
-        type="button"
-        onClick={() => logout.mutate()}
-        disabled={logout.isPending}
-      >
-        Log out
-      </button>
-    </div>
+    <RequireAuth>
+      <AppShell hideHeader>
+        {/* RepoDashboard comes later in the tutorial. Placeholder for now. */}
+        <div style={{ display: "grid", flex: 1, placeItems: "center" }}>
+          <h2>Welcome to DevPilot</h2>
+        </div>
+      </AppShell>
+    </RequireAuth>
   );
 }
