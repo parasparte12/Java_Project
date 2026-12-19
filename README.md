@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧭 DevPilot — AI Codebase Assistant
+# DevPilot — AI Codebase Assistant
 
 **Connect your GitHub, index any repository, and chat with your code.**
 Answers are grounded in your actual files and come with clickable citations — and everything runs on **local, free AI models** (Ollama). No paid API keys.
@@ -18,24 +18,24 @@ Answers are grounded in your actual files and come with clickable citations — 
 
 ---
 
-## 📖 Table of Contents
+## Table of Contents
 
-- [What is DevPilot?](#-what-is-devpilot)
-- [Screenshots](#-screenshots)
-- [Features](#-features)
-- [How it works (in simple words)](#-how-it-works-in-simple-words)
-- [Tech stack](#-tech-stack)
-- [Project structure](#-project-structure)
-- [Getting started](#-getting-started)
-- [Configuration](#-configuration)
-- [API overview](#-api-overview)
-- [Performance tips](#-performance-tips)
-- [Troubleshooting](#-troubleshooting)
-- [Roadmap](#-roadmap)
+- [What is DevPilot?](#what-is-devpilot)
+- [Screenshots](#screenshots)
+- [Features](#features)
+- [How it works (in simple words)](#how-it-works-in-simple-words)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [API overview](#api-overview)
+- [Performance tips](#performance-tips)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
 
 ---
 
-## 💡 What is DevPilot?
+## What is DevPilot?
 
 Ever opened a big repository and wondered *"where is login handled?"* or *"how does this flow work?"*
 
@@ -45,7 +45,7 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 
 ---
 
-## 📸 Screenshots
+## Screenshots
 
 <div align="center">
 
@@ -68,24 +68,24 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 
 ---
 
-## ✨ Features
+## Features
 
-| | Feature | Description |
-|---|---|---|
-| 🔐 | **GitHub login** | Secure OAuth2 sign-in. Your GitHub token is stored **encrypted**. |
-| 📚 | **Repository sync** | Lists all your repos (public and private) straight from GitHub. |
-| ⚙️ | **One-click indexing** | Reads the repo, skips junk (`node_modules`, lock files, binaries), and splits code into searchable pieces. |
-| 📊 | **Live progress** | Watch indexing progress in real time (files processed, chunks created). |
-| 💬 | **Chat with your code** | Ask questions and get answers that stream in word by word. |
-| 🔗 | **Citations** | Every answer shows the source files as chips that open on GitHub. |
-| 🗂️ | **Chat sessions** | Multiple conversations per repo, saved in the database. |
-| 🧑‍💻 | **Code blocks** | Rendered Markdown with copy and download buttons. |
-| 🌗 | **Light / dark theme** | Switch from the header. |
-| 🆓 | **100% local AI** | Uses [Ollama](https://ollama.com) — free, private, no API key. |
+| Feature | Description |
+|---|---|
+| **GitHub login** | Secure OAuth2 sign-in. Your GitHub token is stored **encrypted**. |
+| **Repository sync** | Lists all your repos (public and private) straight from GitHub. |
+| **One-click indexing** | Reads the repo, skips junk (`node_modules`, lock files, binaries), and splits code into searchable pieces. |
+| **Live progress** | Watch indexing progress in real time (files processed, chunks created). |
+| **Chat with your code** | Ask questions and get answers that stream in word by word. |
+| **Citations** | Every answer shows the source files as chips that open on GitHub. |
+| **Chat sessions** | Multiple conversations per repo, saved in the database. |
+| **Code blocks** | Rendered Markdown with copy and download buttons. |
+| **Light / dark theme** | Switch from the header. |
+| **100% local AI** | Uses [Ollama](https://ollama.com) — free, private, no API key. |
 
 ---
 
-## 🧠 How it works (in simple words)
+## How it works (in simple words)
 
 DevPilot uses a technique called **RAG — Retrieval-Augmented Generation**. In plain English: *"before the AI answers, we first look up the relevant pieces of your code and show them to it."*
 
@@ -93,15 +93,15 @@ DevPilot uses a technique called **RAG — Retrieval-Augmented Generation**. In 
 
 ```mermaid
 flowchart LR
-    A["👤 Click Index"] --> B["🌐 POST /api/repos/id/index"]
-    B --> C["✅ Validate and set status INDEXING"]
-    C --> D["⚡ Background job"]
-    D --> E["📥 Fetch file tree from GitHub"]
-    E --> F["🧹 Filter out junk files"]
-    F --> G["✂️ Split files into chunks"]
-    G --> H["🔢 Turn chunks into vectors - Ollama embeddings"]
-    H --> I[("🗄️ Store in PostgreSQL + pgvector")]
-    I --> J["🎉 Status READY"]
+    A["Click Index"] --> B["POST /api/repos/id/index"]
+    B --> C["Validate and set status INDEXING"]
+    C --> D["Background job"]
+    D --> E["Fetch file tree from GitHub"]
+    E --> F["Filter out junk files"]
+    F --> G["Split files into chunks"]
+    G --> H["Turn chunks into vectors - Ollama embeddings"]
+    H --> I[("Store in PostgreSQL + pgvector")]
+    I --> J["Status READY"]
 ```
 
 1. You click **Index**. The server replies immediately and keeps working in the background.
@@ -115,11 +115,11 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    actor U as 👤 User
-    participant FE as ⚛️ React app
-    participant BE as ☕ Spring Boot
-    participant DB as 🗄️ pgvector
-    participant AI as 🦙 Ollama
+    actor U as User
+    participant FE as React app
+    participant BE as Spring Boot
+    participant DB as pgvector
+    participant AI as Ollama
 
     U->>FE: "How does GitHub login work?"
     FE->>BE: POST /api/chat/sessions/id/messages
@@ -145,7 +145,7 @@ The server streams the answer using **SSE (Server-Sent Events)**, a one-way live
 
 ---
 
-## 🧰 Tech stack
+## Tech stack
 
 **Backend** (`backend/java-project`)
 - Java 21, Spring Boot 4.1, Maven
@@ -165,7 +165,7 @@ The server streams the answer using **SSE (Server-Sent Events)**, a one-way live
 
 ---
 
-## 📁 Project structure
+## Project structure
 
 ```text
 Java_Project/
@@ -198,7 +198,7 @@ Java_Project/
 
 ---
 
-## 🚀 Getting started
+## Getting started
 
 ### Prerequisites
 
@@ -210,14 +210,14 @@ Java_Project/
 | [Ollama](https://ollama.com/download) | latest | `ollama -v` |
 | A GitHub account | — | — |
 
-### 1️⃣ Clone the project
+### 1. Clone the project
 
 ```bash
 git clone https://github.com/parasparte12/Java_Project.git
 cd Java_Project
 ```
 
-### 2️⃣ Create a GitHub OAuth app
+### 2. Create a GitHub OAuth app
 
 1. Go to **GitHub → Settings → Developer settings → OAuth Apps → New OAuth App**.
 2. Fill in:
@@ -225,9 +225,9 @@ cd Java_Project
    - **Authorization callback URL:** `http://localhost:8080/login/oauth2/code/github`
 3. Copy the **Client ID** and generate a **Client Secret**.
 
-> ⚠️ Never commit your client secret. Keep it in a `.env` file or environment variables.
+> **Warning:** Never commit your client secret. Keep it in a `.env` file or environment variables.
 
-### 3️⃣ Add your secrets
+### 3. Add your secrets
 
 Create a `.env` file in the project root (it is git-ignored):
 
@@ -236,9 +236,9 @@ POSTGRES_PASSWORD=choose-a-strong-password
 ```
 
 Then provide the GitHub client ID and secret as environment variables. The exact names are in
-`backend/java-project/src/main/resources/application.properties` (see [Configuration](#-configuration)).
+`backend/java-project/src/main/resources/application.properties` (see [Configuration](#configuration)).
 
-### 4️⃣ Start the database
+### 4. Start the database
 
 ```bash
 docker compose up -d postgres
@@ -246,9 +246,9 @@ docker compose up -d postgres
 
 This starts PostgreSQL 16 with pgvector on **port 5433**.
 
-> 🛑 Never run `docker compose down -v` — it deletes your database volume (indexed repos and chats).
+> **Warning:** Never run `docker compose down -v` — it deletes your database volume (indexed repos and chats).
 
-### 5️⃣ Download the AI models
+### 5. Download the AI models
 
 ```bash
 ollama pull qwen2.5:7b
@@ -257,7 +257,7 @@ ollama pull mxbai-embed-large
 
 Make sure Ollama is running (`ollama list` should work).
 
-### 6️⃣ Run the backend
+### 6. Run the backend
 
 ```bash
 cd backend/java-project
@@ -266,7 +266,7 @@ cd backend/java-project
 
 The API starts on **http://localhost:8080**. On first start, Hibernate creates the tables and Spring AI creates the `vector_store` table (1024 dimensions).
 
-### 7️⃣ Run the frontend
+### 7. Run the frontend
 
 ```bash
 cd frontend
@@ -274,11 +274,11 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**, sign in with GitHub, click **Index** on a repository, and start chatting. 🎉
+Open **http://localhost:5173**, sign in with GitHub, click **Index** on a repository, and start chatting.
 
 ---
 
-## ⚙️ Configuration
+## Configuration
 
 Main settings live in `backend/java-project/src/main/resources/application.properties`.
 
@@ -294,11 +294,11 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `app.indexing.chunk-size` | Approximate characters per chunk | `800` |
 | `app.github.api-delay-ms` | Small pause between GitHub requests | `50` |
 
-> ℹ️ If you change the embedding model, the vector dimension changes too, and you must **re-index** your repositories.
+> **Note:** If you change the embedding model, the vector dimension changes too, and you must **re-index** your repositories.
 
 ---
 
-## 🔌 API overview
+## API overview
 
 All endpoints need a logged-in session (cookie), except login.
 
@@ -327,7 +327,7 @@ All endpoints need a logged-in session (cookie), except login.
 
 ---
 
-## ⚡ Performance tips
+## Performance tips
 
 Local models run on your own hardware, so speed depends on your machine.
 
@@ -338,7 +338,7 @@ Local models run on your own hardware, so speed depends on your machine.
 
 ---
 
-## 🛠️ Troubleshooting
+## Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -346,12 +346,12 @@ Local models run on your own hardware, so speed depends on your machine.
 | `Connection to localhost:5433 refused` | Start the DB: `docker compose up -d postgres`. |
 | `expected 1536 dimensions, not 1024` | The vector table was created with the wrong size. Make sure `pgvector.dimensions=1024`. |
 | Red toast `... is not valid JSON` while chatting | Make sure the backend sends each token as JSON (`ChatStreamHandler.appendToken`). |
-| Chat stays on "thinking" for a long time | See [Performance tips](#-performance-tips). |
+| Chat stays on "thinking" for a long time | See [Performance tips](#performance-tips). |
 | Blank frontend page | Open the browser console; check imports and that files containing JSX end in `.jsx`. |
 
 ---
 
-## 🗺️ Roadmap
+## Roadmap
 
 - [ ] Line numbers in citations (jump to the exact lines)
 - [ ] Save partial answers when you press **Stop**
@@ -365,8 +365,6 @@ Local models run on your own hardware, so speed depends on your machine.
 
 <div align="center">
 
-Built with ☕ and curiosity by **[Paras Parte](https://github.com/parasparte12)**
-
-⭐ If this project helped you, consider giving it a star!
+Built with curiosity by **[Paras Parte](https://github.com/parasparte12)**
 
 </div>
