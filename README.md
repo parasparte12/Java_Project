@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧭 DevPilot — AI Codebase Assistant
+#  DevPilot — AI Codebase Assistant
 
 **Connect your GitHub, index any repository, and chat with your code.**
 Answers are grounded in your actual files and come with clickable citations — and everything runs on **local, free AI models** (Ollama). No paid API keys.
