@@ -11,7 +11,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.parasparte12.javaproject.dto.ChatMessageResponse;
-import com.parasparte12.javaproject.dto.CitationDto;
 import com.parasparte12.javaproject.entity.ChatMessage;
 import com.parasparte12.javaproject.entity.MessageRole;
 import com.parasparte12.javaproject.repository.ChatMessageRepository;
@@ -45,13 +44,13 @@ public class ChatStreamHandler {
     public SseEmitter stream(
             UUID sessionId,
             ChatMessageResponse savedUserMessage,
-            List<CitationDto> citations,
+            CitationSelector citationSelector,
             String systemPrompt,
             List<Message> history,
             String userPrompt) {
 
         SseEmitter emitter = new SseEmitter(RagSettings.STREAM_TIMEOUT_MS);
-        ActiveReply reply = new ActiveReply(sessionId, emitter, citations);
+        ActiveReply reply = new ActiveReply(sessionId, emitter, citationSelector);
         ActiveReply previous = activeReplies.put(sessionId, reply);
         if (previous != null) {
             previous.finish(true); // only one answer per chat at a time
@@ -86,15 +85,15 @@ public class ChatStreamHandler {
 
         private final UUID sessionId;
         private final SseEmitter emitter;
-        private final List<CitationDto> citations;
+        private final CitationSelector citationSelector;
         private final StringBuilder text = new StringBuilder();
         private boolean finished;
         private Disposable subscription;
 
-        ActiveReply(UUID sessionId, SseEmitter emitter, List<CitationDto> citations) {
+        ActiveReply(UUID sessionId, SseEmitter emitter, CitationSelector citationSelector) {
             this.sessionId = sessionId;
             this.emitter = emitter;
-            this.citations = citations;
+            this.citationSelector = citationSelector;
         }
 
         void start(Disposable modelSubscription) {
@@ -157,7 +156,8 @@ public class ChatStreamHandler {
                         .sessionId(sessionId)
                         .role(MessageRole.ASSISTANT)
                         .content(content)
-                        .citations(citationMapper.toJson(citations))
+                        // the chosen chips are saved, so the live answer and a reload show the same ones
+                        .citations(citationMapper.toJson(citationSelector.select(content)))
                         .stopped(stopped)
                         .build());
                 ChatMessageResponse response = toMessageResponse(saved);

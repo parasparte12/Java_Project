@@ -21,6 +21,7 @@ import com.parasparte12.javaproject.repository.ChatMessageRepository;
 import com.parasparte12.javaproject.repository.ChatSessionRepository;
 import com.parasparte12.javaproject.services.ai.ChatPromptBuilder;
 import com.parasparte12.javaproject.services.ai.ChatStreamHandler;
+import com.parasparte12.javaproject.services.ai.CitationSelector;
 import com.parasparte12.javaproject.services.ai.CitationMapper;
 import com.parasparte12.javaproject.services.ai.CodeContextRetriever;
 import com.parasparte12.javaproject.services.ai.ConversationHistory;
@@ -134,11 +135,14 @@ public class ChatService {
                 earlier, ragProperties.historyMessages(), ragProperties.historyMaxChars()));
         String userPrompt = chatPromptBuilder.userPrompt(retrievedContext, userContent);
 
-        // 5. Stream the model's response to the client (SSE)
+        // 5. Stream the model's response to the client (SSE). The chips are chosen when the answer is saved,
+        //    from what the question and the answer name; the model still gets every retrieved chunk.
+        var citationSelector = new CitationSelector(retrievedContext.citations(), userContent,
+                ragProperties.maxCitations(), ragProperties.citationsFromAnswer());
         return chatStreamHandler.stream(
                 session.getId(),
                 toMessageResponse(userMessage),
-                retrievedContext.citations(),
+                citationSelector,
                 systemPrompt,
                 history,
                 userPrompt);

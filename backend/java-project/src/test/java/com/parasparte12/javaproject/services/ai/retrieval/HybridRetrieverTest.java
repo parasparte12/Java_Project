@@ -34,7 +34,7 @@ class HybridRetrieverTest {
     private final Repository repo = Repository.builder().id(UUID.randomUUID()).activeIndexRunId("run-1").build();
 
     private static RagProperties properties(boolean hybrid, int topK) {
-        return new RagProperties(hybrid, topK, 24, 0.45, 10, 6, 4000, PREFIX);
+        return new RagProperties(hybrid, topK, 24, 0.45, 10, 6, 4000, PREFIX, 4, true);
     }
 
     private static Document doc(String id, String path, String text) {

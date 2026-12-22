@@ -17,6 +17,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param historyMaxChars     upper limit for the total size of those messages
  * @param queryPrefix         instruction put in front of the question before embedding it (hybrid only);
  *                            mxbai-embed-large is trained to expect it for search queries
+ * @param maxCitations        how many citation chips are shown under an answer at most. Only the chips are
+ *                            limited: the model still gets all {@code topK} chunks
+ * @param citationsFromAnswer true: show chips for the retrieved files the answer mentions (see CitationSelector)
  */
 @ConfigurationProperties(prefix = "app.rag")
 public record RagProperties(
@@ -27,5 +30,7 @@ public record RagProperties(
         @DefaultValue("10") int rrfK,
         @DefaultValue("6") int historyMessages,
         @DefaultValue("4000") int historyMaxChars,
-        @DefaultValue("Represent this sentence for searching relevant passages: ") String queryPrefix) {
+        @DefaultValue("Represent this sentence for searching relevant passages: ") String queryPrefix,
+        @DefaultValue("4") int maxCitations,
+        @DefaultValue("true") boolean citationsFromAnswer) {
 }
