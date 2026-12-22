@@ -10,6 +10,31 @@
 /** @typedef {"PENDING" | "INDEXING" | "READY" | "FAILED"} IndexStatus */
 
 /**
+ * Repository overview: facts collected by code, summary and diagram written by the local model.
+ * @typedef {Object} RepoOverview
+ * @property {string} repositoryId
+ * @property {"NONE" | "RUNNING" | "READY"} status
+ * @property {{
+ *   totalFiles: number,
+ *   languages: {language: string, files: number}[],
+ *   modules: {path: string, kind: string}[],
+ *   buildFiles: {path: string, kind: string}[],
+ *   topLevel: {name: string, files: number}[],
+ *   topLevelFiles: string[],
+ *   entryPoints: string[],
+ *   readmePath: string | null,
+ * } | null} facts
+ * @property {string | null} summary
+ * @property {string | null} mermaid validated flowchart text, null when the model's diagram was rejected
+ * @property {string | null} diagramProblem
+ * @property {string | null} commitSha
+ * @property {string | null} indexedCommitSha
+ * @property {boolean} outOfDate
+ * @property {string | null} generatedAt
+ * @property {string | null} lastError
+ */
+
+/**
  * Whether the index still matches the default branch on GitHub.
  * @typedef {Object} Freshness
  * @property {string} repositoryId
@@ -182,6 +207,10 @@ export const api = {
   startSync: (id) => apiFetch(`/api/repos/${id}/sync`, { method: "POST" }),
   /** @returns {Promise<Freshness>} */
   getFreshness: (id) => apiFetch(`/api/repos/${id}/freshness`),
+  /** @returns {Promise<RepoOverview>} */
+  getOverview: (id) => apiFetch(`/api/repos/${id}/overview`),
+  /** Starts generating the overview in the background. @returns {Promise<RepoOverview>} */
+  generateOverview: (id) => apiFetch(`/api/repos/${id}/overview`, { method: "POST" }),
   /** @returns {Promise<IndexStatusResponse>} */
   indexStatus: (id) => apiFetch(`/api/repos/${id}/status`),
 

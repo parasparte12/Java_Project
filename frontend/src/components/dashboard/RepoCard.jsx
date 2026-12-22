@@ -5,6 +5,7 @@ import {
   GitBranch,
   Lock,
   MessageSquare,
+  Network,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
@@ -135,10 +136,16 @@ export default function RepoCard({ repo }) {
             GitHub
           </a>
           {(isReady || (isIndexing && repo.indexedAt)) && (
-            <Link className="repo-link" to={`/dashboard/repos/${repo.id}/evaluation`}>
-              <Gauge size={14} />
-              Evaluate
-            </Link>
+            <>
+              <Link className="repo-link" to={`/dashboard/repos/${repo.id}/overview`}>
+                <Network size={14} />
+                Overview
+              </Link>
+              <Link className="repo-link" to={`/dashboard/repos/${repo.id}/evaluation`}>
+                <Gauge size={14} />
+                Evaluate
+              </Link>
+            </>
           )}
         </div>
 

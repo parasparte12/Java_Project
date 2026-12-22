@@ -81,6 +81,7 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **Re-index** | Rebuild the whole index of a ready repository with one click. |
 | **Incremental update** | The repository card and the chat page show "Update available" when GitHub has new commits. **Update index** embeds only new and changed files and removes deleted ones, instead of rebuilding everything. |
 | **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
+| **Repository overview** | An **Overview** page per repository: languages, modules, build and config files, top-level folders and entry points, collected by plain code, plus a short summary and a small flowchart written by the local model from those facts. Generated on demand, and marked "out of date" when the index moves to a newer commit. |
 | **Retrieval evaluation** | Store test questions per repository with the files they should find, run them through retrieval and compare runs (hit@k, MRR, average chunks, keyword recall). A button adds 8 default questions. |
 | **Restart recovery** | If the backend stops during indexing, the repository is marked as interrupted on the next start so it can be retried. |
 | **Hybrid search** | Combines meaning-based vector search with exact keyword search, merges both with Reciprocal Rank Fusion and re-ranks by file path. Exact class and file names rank first, and overview questions find the README. |
@@ -197,6 +198,32 @@ Vector search finds code with a similar *meaning*, but it can miss exact names: 
 
 Set `app.rag.hybrid-enabled=false` to go back to plain vector search of the top 8 chunks. To compare both without a restart, use the retrieval mode choice on the evaluation page.
 
+### Repository overview
+
+The **Overview** link on a repository card opens a page that explains the repository to someone new. Click **Generate overview** once the repository is indexed. The overview is not generated during indexing, because a 7B model on a CPU can need a minute or two.
+
+1. **Facts, collected by plain code** from one GitHub tree call at the indexed commit (no file contents, no model):
+   - languages, counted by file extension;
+   - modules: folders with their own build file (`pom.xml`, `package.json`, `build.gradle`, `go.mod`, `pyproject.toml` and similar);
+   - build, container and config files (Docker Compose, Dockerfile, Vite, Spring Boot config, GitHub Actions and similar);
+   - top-level folders with their file count, and files in the root;
+   - entry points found by name (`*Application.java`, `main.py`, `src/main.jsx` and similar), outside test folders.
+
+   Dependency and build output folders (`node_modules`, `target`, `dist` and similar) are left out.
+2. **Summary and diagram, written by the local model.** The prompt is short: the facts above and the start of the README (at most 3000 characters). The model is told to use only those facts and to write 3 to 5 sentences and a Mermaid flowchart with at most 10 nodes. It uses the same chat model as chat (`spring.ai.ollama.chat.model`); the overview has no settings of its own.
+3. **The diagram is validated before it is stored:**
+   - only `flowchart` or `graph` is allowed, at most 40 lines and 2000 characters;
+   - directives, `click`, styles, links and HTML are rejected, and so are characters such as `<`, `&` and `#`;
+   - there must be at least one connection.
+
+   If the diagram is rejected, the page shows the plain list of modules and the reason instead. Nothing from the model's answer is executed. The browser renders the diagram with Mermaid's `strict` security level, and the mermaid package is loaded only on this page.
+4. **Stored with the commit it describes** in the `repo_overviews` table. When the index moves to a newer commit, the page says "Overview is out of date".
+5. **Same job safety as indexing:**
+   - it runs on the same two-thread background pool;
+   - a double click cannot start two jobs (one atomic update claims the job);
+   - a failed run keeps the previous overview and shows the error;
+   - a run interrupted by a restart is ended on the next start.
+
 ### Measuring retrieval quality
 
 The answer can only be as good as the code chunks that retrieval finds. The **Evaluate** link on a repository card opens a page to measure this without calling the chat model:
@@ -244,7 +271,7 @@ Java_Project/
 │       ├── config/               # Security, CORS, crypto, async executor
 │       ├── controllers/          # Auth, Repo, Chat REST endpoints
 │       ├── dto/                  # Request / response records
-│       ├── entity/               # User, Repository, IndexedFile, ChatSession, ChatMessage, EvalQuestion, EvalRun
+│       ├── entity/               # User, Repository, IndexedFile, RepoOverview, ChatSession, ChatMessage, EvalQuestion, EvalRun
 │       ├── exceptions/           # Global error handling
 │       ├── repository/           # Spring Data JPA repositories
 │       ├── security/             # OAuth2 user service, current user
@@ -254,12 +281,13 @@ Java_Project/
 │           ├── ai/               # Retriever, prompt builder, conversation memory, SSE streaming
 │           │   └── retrieval/    # Hybrid search: query terms, keyword search, rank fusion, re-rank
 │           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
+│           ├── overview/         # Repository facts, overview prompt, Mermaid validation, overview job
 │           ├── ChatService.java
 │           ├── RepoService.java
 │           └── UserService.java
 └── frontend/src/
-    ├── components/               # AppShell, dashboard, chat and evaluation UI
-    ├── hooks/                    # useAuth, useRepos, useChat, useEvaluation
+    ├── components/               # AppShell, dashboard, chat, evaluation and overview UI
+    ├── hooks/                    # useAuth, useRepos, useChat, useEvaluation, useOverview
     ├── lib/                      # API client, SSE stream reader, helpers
     ├── pages/                    # Landing, Login, Dashboard, Chat
     └── provider/                 # Query, Theme, RequireAuth
@@ -474,6 +502,13 @@ All endpoints need a logged-in session (cookie), except login.
 | POST | `/api/repos/{id}/eval/questions/seed` | Add the 8 default questions |
 | GET | `/api/repos/{id}/eval/runs` | Last 10 runs with per-question results |
 | POST | `/api/repos/{id}/eval/runs` | Run all questions through retrieval (`label` and `hybrid` are optional; `hybrid` `true` or `false` overrides `app.rag.hybrid-enabled` for this run only) |
+
+**Overview**
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/repos/{id}/overview` | The stored overview: `status` (`NONE`, `RUNNING` or `READY`), facts, summary, validated diagram, commit and `outOfDate` |
+| POST | `/api/repos/{id}/overview` | Start generating the overview in the background (returns immediately; one job per repository at a time) |
 
 ---
 
