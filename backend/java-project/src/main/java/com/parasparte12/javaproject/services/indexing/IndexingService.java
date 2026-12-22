@@ -9,7 +9,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -58,10 +57,10 @@ public class IndexingService {
     private final CodeFileFilter fileFilter;
     private final CodeChunker codeChunker;
     private final GitHubRateLimiter rateLimiter;
-    private final VectorStore vectorStore;
     private final VectorChunkStore vectorChunkStore;
     private final IndexedFileRepository indexedFileRepository;
     private final IndexStateWriter indexStateWriter;
+    private final ChunkBatchWriter chunkBatchWriter;
 
     @Value("${app.indexing.max-file-bytes:102400}")
     private long maxFileBytes;
@@ -171,9 +170,11 @@ public class IndexingService {
         }
 
         indexStateWriter.activateFullRun(repoId, runId, commitSha,
-                files.size(), result.processed(), result.totalChunks(), result.embedded());
+                files.size(), result.processed(), result.totalChunks(), result.embedded(), result.skipped());
         deleteOldChunks(repoId, runId);
-        log.info("Indexed {} files ({} chunks) for {}", result.processed(), result.totalChunks(), repo.getFullName());
+        log.info("Indexed {} files ({} chunks) for {}", result.embedded().size(), result.totalChunks(),
+                repo.getFullName());
+        logSkipped(repo, result.skipped());
     }
 
     private void doSync(UUID repoId, UUID userId, String runId) {
@@ -215,13 +216,15 @@ public class IndexingService {
         diff.filesToEmbed().forEach(path -> toEmbed.put(path, tree.blobShas().get(path)));
         EmbedResult result = embedFiles(repo, token, runId, toEmbed);
         if (!toEmbed.isEmpty() && result.embedded().isEmpty()) {
-            throw new IllegalStateException("None of the " + toEmbed.size() + " changed files could be read");
+            throw new IllegalStateException("None of the " + toEmbed.size() + " changed files could be indexed: "
+                    + result.skipped().values().stream().findFirst().orElse("unknown reason"));
         }
 
-        indexStateWriter.activateSync(repoId, runId, commitSha, result.embedded(), removed);
-        log.info("Synced {} to {}: {} added, {} changed, {} removed, {} unchanged, {} could not be read",
+        indexStateWriter.activateSync(repoId, runId, commitSha, result.embedded(), removed, result.skipped());
+        log.info("Synced {} to {}: {} added, {} changed, {} removed, {} unchanged, {} skipped",
                 repo.getFullName(), commitSha, diff.added().size(), diff.changed().size(), removed.size(),
-                diff.unchanged().size(), toEmbed.size() - result.embedded().size());
+                diff.unchanged().size(), result.skipped().size());
+        logSkipped(repo, result.skipped());
     }
 
     private RepoTreeFiles loadTree(String token, Repository repo, String commitSha) {
@@ -229,13 +232,18 @@ public class IndexingService {
         return RepoTreeFiles.from(tree, fileFilter, maxFileBytes);
     }
 
-    /** What one run embedded: the files that worked (with their SHA and chunk count) and the totals. */
-    private record EmbedResult(Map<String, FileRecord> embedded, int processed, int totalChunks) {
+    /**
+     * What one run embedded: the files that worked (with their SHA and chunk count), the files that were
+     * skipped (path to reason) and the totals.
+     */
+    private record EmbedResult(Map<String, FileRecord> embedded, Map<String, String> skipped,
+                               int processed, int totalChunks) {
     }
 
     /**
-     * Reads and embeds the given files under {@code runId}. A file that cannot be read is skipped and
-     * left out of the result. A failure of the vector store itself (for example Ollama is down) stops the run.
+     * Reads and embeds the given files under {@code runId}. A file is skipped (and reported) when it cannot be
+     * downloaded, looks binary, or has a chunk the vector store rejects; a file is always indexed completely
+     * or not at all. A failure of the vector store itself (for example Ollama is down) stops the run.
      */
     private EmbedResult embedFiles(Repository repo, String token, String runId, Map<String, String> files) {
         UUID repoId = repo.getId();
@@ -243,25 +251,19 @@ public class IndexingService {
 
         List<Document> batch = new ArrayList<>();
         Map<String, FileRecord> embedded = new LinkedHashMap<>();
+        Map<String, String> skipped = new LinkedHashMap<>();
         int processed = 0;
         int totalChunks = 0;
 
         for (Map.Entry<String, String> file : files.entrySet()) {
             String path = file.getKey();
-            List<Document> chunks = null;
-            try {
-                String content = githubApiClient.getBlobContent(token, repo.getOwner(), repo.getName(), file.getValue());
-                chunks = codeChunker.chunkFile(repoId.toString(), runId, path, content);
-            } catch (Exception ex) {
-                log.warn("Skipping file {} in {}: {}", path, repo.getFullName(), ex.getMessage());
-            }
-
+            List<Document> chunks = readChunks(repo, token, runId, path, file.getValue(), skipped);
             if (chunks != null) {
                 batch.addAll(chunks);
                 totalChunks += chunks.size();
                 embedded.put(path, new FileRecord(file.getValue(), chunks.size()));
                 if (batch.size() >= VECTOR_BATCH_SIZE) {
-                    vectorStore.add(batch);
+                    skipped.putAll(chunkBatchWriter.write(batch));
                     batch.clear();
                 }
             }
@@ -272,11 +274,42 @@ public class IndexingService {
             }
             rateLimiter.pause();
         }
+        skipped.putAll(chunkBatchWriter.write(batch));
 
-        if (!batch.isEmpty()) {
-            vectorStore.add(batch);
+        // A file with a rejected chunk is dropped completely, so it is never half indexed.
+        List<String> rejected = embedded.keySet().stream().filter(skipped::containsKey).toList();
+        if (!rejected.isEmpty()) {
+            vectorChunkStore.deleteFilesInRun(repoId, runId, rejected);
+            for (String path : rejected) {
+                totalChunks -= embedded.remove(path).chunkCount();
+            }
         }
-        return new EmbedResult(embedded, processed, totalChunks);
+        return new EmbedResult(embedded, skipped, processed, totalChunks);
+    }
+
+    /** Downloads and chunks one file; returns null (and records why) when the file is skipped. */
+    private List<Document> readChunks(Repository repo, String token, String runId, String path, String blobSha,
+                                      Map<String, String> skipped) {
+        byte[] bytes;
+        try {
+            bytes = githubApiClient.getBlobBytes(token, repo.getOwner(), repo.getName(), blobSha);
+        } catch (Exception ex) {
+            skipped.put(path, "download failed: " + ChunkBatchWriter.reason(ex));
+            return null;
+        }
+        FileText.Result text = FileText.decode(bytes);
+        if (text.skipped()) {
+            skipped.put(path, text.skipReason());
+            return null;
+        }
+        return codeChunker.chunkFile(repo.getId().toString(), runId, path, text.text());
+    }
+
+    private static void logSkipped(Repository repo, Map<String, String> skipped) {
+        if (!skipped.isEmpty()) {
+            log.warn("{} files skipped in {}:\n{}", skipped.size(), repo.getFullName(),
+                    String.join("\n", skipped.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).toList()));
+        }
     }
 
     /** After a full run is live, removes the chunks of older runs. */

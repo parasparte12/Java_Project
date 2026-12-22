@@ -31,6 +31,9 @@ public class IndexStateWriter {
     public record FileRecord(String blobSha, int chunkCount) {
     }
 
+    /** At most this many skipped files are listed on the repository; the count is always exact. */
+    static final int MAX_LISTED_SKIPPED_FILES = 50;
+
     private final RepositoryRepository repositoryRepository;
     private final IndexedFileRepository indexedFileRepository;
     private final VectorChunkStore vectorChunkStore;
@@ -39,8 +42,9 @@ public class IndexStateWriter {
     @Transactional
     public void activateFullRun(UUID repoId, String runId, String commitSha,
                                 int totalFiles, int processedFiles, int totalChunks,
-                                Map<String, FileRecord> files) {
+                                Map<String, FileRecord> files, Map<String, String> skipped) {
         Repository repo = require(repoId);
+        recordSkipped(repo, skipped);
         repo.setActiveIndexRunId(runId);
         repo.setLastIndexedCommitSha(commitSha);
         repo.setFilesTotal(totalFiles);
@@ -61,11 +65,13 @@ public class IndexStateWriter {
      *
      * @param embedded files that were read and embedded in this sync (added and changed)
      * @param removed  files that are gone from GitHub; their chunks and rows are deleted
+     * @param skipped  files of this sync that could not be indexed (path to reason); their old version stays
      */
     @Transactional
     public void activateSync(UUID repoId, String syncRunId, String commitSha,
-                             Map<String, FileRecord> embedded, List<String> removed) {
+                             Map<String, FileRecord> embedded, List<String> removed, Map<String, String> skipped) {
         Repository repo = require(repoId);
+        recordSkipped(repo, skipped);
         String liveRunId = repo.getActiveIndexRunId();
 
         List<String> replacedPaths = new ArrayList<>(embedded.keySet());
@@ -111,6 +117,22 @@ public class IndexStateWriter {
         repo.setErrorMessage(null);
         repo.setUpdatedAt(Instant.now());
         repositoryRepository.save(repo);
+    }
+
+    /** Keeps the count and a capped "path: reason" list, so the card can show what was skipped and why. */
+    static void recordSkipped(Repository repo, Map<String, String> skipped) {
+        repo.setFilesSkipped(skipped.size());
+        if (skipped.isEmpty()) {
+            repo.setSkippedFiles(null);
+            return;
+        }
+        StringBuilder lines = new StringBuilder();
+        skipped.entrySet().stream().limit(MAX_LISTED_SKIPPED_FILES)
+                .forEach(entry -> lines.append(entry.getKey()).append(": ").append(entry.getValue()).append('\n'));
+        if (skipped.size() > MAX_LISTED_SKIPPED_FILES) {
+            lines.append("... and ").append(skipped.size() - MAX_LISTED_SKIPPED_FILES).append(" more\n");
+        }
+        repo.setSkippedFiles(lines.toString().strip());
     }
 
     private void markReady(Repository repo) {

@@ -99,6 +99,14 @@ public class Repository {
     @Column(name = "last_indexed_commit_sha", length = 64)
     private String lastIndexedCommitSha;
 
+    /** Files the last successful run could not index (binary, unreadable or rejected by the store). */
+    @Column(name = "files_skipped")
+    private Integer filesSkipped;
+
+    /** One "path: reason" line per skipped file of the last successful run, capped in length. */
+    @Column(name = "skipped_files", columnDefinition = "TEXT")
+    private String skippedFiles;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

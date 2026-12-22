@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -17,6 +18,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -34,7 +37,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.ResourceAccessException;
 
 import com.parasparte12.javaproject.entity.IndexStatus;
 import com.parasparte12.javaproject.entity.IndexedFile;
@@ -74,7 +79,7 @@ class IndexingServiceTest {
         CodeChunker chunker = new CodeChunker(800, 100, fileFilter);
         IndexStateWriter writer = new IndexStateWriter(repositoryRepository, indexedFileRepository, vectorChunkStore);
         service = new IndexingService(repositoryRepository, userService, githubApiClient, fileFilter,
-                chunker, rateLimiter, vectorStore, vectorChunkStore, indexedFileRepository, writer);
+                chunker, rateLimiter, vectorChunkStore, indexedFileRepository, writer, new ChunkBatchWriter(vectorStore));
         ReflectionTestUtils.setField(service, "maxFileBytes", 102_400L);
 
         // A repository that already has a working index and is now being re-indexed.
@@ -87,6 +92,10 @@ class IndexingServiceTest {
                 .chunkCount(40)
                 .build();
         lenient().when(repositoryRepository.findById(repoId)).thenReturn(Optional.of(repo));
+    }
+
+    private static byte[] bytes(String text) {
+        return text.getBytes(StandardCharsets.UTF_8);
     }
 
     private void givenUserToken() {
@@ -123,8 +132,8 @@ class IndexingServiceTest {
         givenUserToken();
         givenHeadCommit();
         givenTreeWithTwoFiles();
-        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString()))
-                .thenReturn("line one\nline two\n");
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString()))
+                .thenReturn(bytes("line one\nline two\n"));
 
         service.indexAsync(repoId, userId);
 
@@ -185,7 +194,7 @@ class IndexingServiceTest {
         givenUserToken();
         givenHeadCommit();
         givenTreeWithTwoFiles();
-        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString()))
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString()))
                 .thenThrow(new IllegalStateException("rate limited"));
         when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(40);
 
@@ -265,7 +274,7 @@ class IndexingServiceTest {
         givenUserToken();
         givenHeadCommit();
         givenTreeWithTwoFiles();
-        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn(bytes("code\n"));
 
         service.syncAsync(repoId, userId);
 
@@ -298,15 +307,15 @@ class IndexingServiceTest {
         givenUserToken();
         givenHeadCommit();
         givenTree(Map.of("src/App.java", "a2", "README.md", "r1", "src/New.java", "n1"));
-        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn(bytes("code\n"));
         when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(41);
 
         service.syncAsync(repoId, userId);
 
         // Only the changed and the new file are read; the unchanged README is skipped.
-        verify(githubApiClient).getBlobContent("token", "octo", "demo", "a2");
-        verify(githubApiClient).getBlobContent("token", "octo", "demo", "n1");
-        verify(githubApiClient, never()).getBlobContent("token", "octo", "demo", "r1");
+        verify(githubApiClient).getBlobBytes("token", "octo", "demo", "a2");
+        verify(githubApiClient).getBlobBytes("token", "octo", "demo", "n1");
+        verify(githubApiClient, never()).getBlobBytes("token", "octo", "demo", "r1");
 
         // New chunks are stored first (under the sync run), then old chunks go and the new ones become live.
         @SuppressWarnings("unchecked")
@@ -339,8 +348,8 @@ class IndexingServiceTest {
         givenUserToken();
         givenHeadCommit();
         givenTree(Map.of("src/App.java", "a2"));
-        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
-        doThrow(new IllegalStateException("Ollama is down")).when(vectorStore).add(any());
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn(bytes("code\n"));
+        doThrow(new ResourceAccessException("Connection refused")).when(vectorStore).add(any());
         when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(40);
 
         service.syncAsync(repoId, userId);
@@ -348,10 +357,56 @@ class IndexingServiceTest {
         assertEquals(IndexStatus.READY, repo.getIndexStatus());
         assertEquals(OLD_RUN, repo.getActiveIndexRunId());
         assertEquals("sha-1", repo.getLastIndexedCommitSha());
-        assertEquals("Ollama is down", repo.getErrorMessage());
+        assertEquals("Connection refused", repo.getErrorMessage());
         verify(vectorChunkStore).deleteRun(eq(repoId), argThat(run -> !OLD_RUN.equals(run)));
         verify(vectorChunkStore, never()).deleteFilesInRun(any(), any(), any());
         verify(vectorChunkStore, never()).moveRun(any(), any(), any());
         verify(indexedFileRepository, never()).saveAll(any());
     }
+
+    @Test
+    void binaryFileIsSkippedAndReportedWhileTheRestIsIndexed() {
+        givenUserToken();
+        givenHeadCommit();
+        givenTreeWithTwoFiles();
+        when(githubApiClient.getBlobBytes("token", "octo", "demo", "a1")).thenReturn(bytes("class App {}\n"));
+        when(githubApiClient.getBlobBytes("token", "octo", "demo", "r1")).thenReturn(new byte[] { 'G', 'I', 'F', 0, 1 });
+
+        service.indexAsync(repoId, userId);
+
+        assertEquals(IndexStatus.READY, repo.getIndexStatus());
+        assertEquals(1, repo.getChunkCount());
+        assertEquals(1, repo.getFilesSkipped());
+        assertTrue(repo.getSkippedFiles().startsWith("README.md: looks binary"));
+        assertEquals(List.of("src/App.java"), savedRows().stream().map(IndexedFile::getPath).toList());
+    }
+
+    @Test
+    void fileWithAChunkTheStoreRejectsIsDroppedCompletelyAndReported() {
+        givenUserToken();
+        givenHeadCommit();
+        givenTreeWithTwoFiles();
+        when(githubApiClient.getBlobBytes(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn(bytes("code\n"));
+        doAnswer(invocation -> {
+            List<Document> docs = invocation.getArgument(0);
+            if (docs.stream().anyMatch(doc -> "README.md".equals(doc.getMetadata().get("filePath")))) {
+                throw new DataIntegrityViolationException("insert failed",
+                        new SQLException("NaN not allowed in vector", "22000"));
+            }
+            return null;
+        }).when(vectorStore).add(any());
+
+        service.indexAsync(repoId, userId);
+
+        String newRun = repo.getActiveIndexRunId();
+        assertNotEquals(OLD_RUN, newRun);
+        assertEquals(IndexStatus.READY, repo.getIndexStatus());
+        assertEquals(1, repo.getChunkCount());
+        assertEquals(1, repo.getFilesSkipped());
+        assertTrue(repo.getSkippedFiles().contains("NaN not allowed in vector"));
+        // Any chunks of the rejected file stored in this run are removed, so it is not half indexed.
+        verify(vectorChunkStore).deleteFilesInRun(repoId, newRun, List.of("README.md"));
+        assertEquals(List.of("src/App.java"), savedRows().stream().map(IndexedFile::getPath).toList());
+    }
 }
+

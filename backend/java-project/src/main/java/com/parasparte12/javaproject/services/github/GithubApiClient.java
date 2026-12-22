@@ -81,32 +81,24 @@ public class GithubApiClient {
     }
 
     /**
-     * Content of one file version by its blob SHA (from the tree). Unlike reading by path, this always
+     * Raw bytes of one file version by its blob SHA (from the tree). Unlike reading by path, this always
      * returns exactly the version the SHA describes, even if the branch moved on in the meantime.
+     * The bytes are not decoded here, so the caller can detect binary files and text encodings.
      */
-    public String getBlobContent(String accessToken, String owner, String repo, String blobSha) {
+    public byte[] getBlobBytes(String accessToken, String owner, String repo, String blobSha) {
         Map<String, Object> body = client(accessToken)
                 .get()
                 .uri("/repos/{owner}/{repo}/git/blobs/{sha}", owner, repo, blobSha)
                 .retrieve()
                 .body(MAP);
-        return decodeContent(body);
-    }
-
-    private static String decodeContent(Map<String, Object> body) {
-        if (body == null) {
-            return null;
+        if (body == null || body.get("content") == null) {
+            return new byte[0];
         }
-        Object encoding = body.get("encoding");
-        Object content = body.get("content");
-        if (content == null) {
-            return null;
+        String content = String.valueOf(body.get("content"));
+        if ("base64".equals(String.valueOf(body.get("encoding")))) {
+            return Base64.getDecoder().decode(content.replaceAll("\\s", ""));
         }
-        if ("base64".equals(String.valueOf(encoding))) {
-            String raw = String.valueOf(content).replaceAll("\\s", "");
-            return new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8);
-        }
-        return String.valueOf(content);
+        return content.getBytes(StandardCharsets.UTF_8);
     }
 
     private RestClient client(String accessToken) {

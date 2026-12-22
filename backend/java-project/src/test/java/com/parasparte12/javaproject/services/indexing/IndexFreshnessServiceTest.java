@@ -94,7 +94,7 @@ class IndexFreshnessServiceTest {
         assertEquals(Status.BEHIND, response.status());
         assertEquals(2, response.changedFiles()); // App.java changed, Old.java removed
         assertEquals("sha-2", response.headCommitSha());
-        verify(githubApiClient, never()).getBlobContent(any(), any(), any(), any());
+        verify(githubApiClient, never()).getBlobBytes(any(), any(), any(), any());
     }
 
     @Test

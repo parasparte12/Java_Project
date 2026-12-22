@@ -1,6 +1,7 @@
 package com.parasparte12.javaproject.dto;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -22,5 +23,7 @@ public record RepositoryResponse(
         int chunkCount,
         int filesTotal,
         int filesProcessed,
-        String errorMessage) {
+        String errorMessage,
+        int filesSkipped,
+        List<String> skippedFiles) {
 }
