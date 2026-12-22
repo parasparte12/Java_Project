@@ -92,6 +92,13 @@ public class Repository {
     @Column(name = "active_index_run_id", length = 36)
     private String activeIndexRunId;
 
+    /**
+     * Commit the live index was built from. Null for indexes built before change tracking existed;
+     * the next "Update index" then does a full re-index and fills it in.
+     */
+    @Column(name = "last_indexed_commit_sha", length = 64)
+    private String lastIndexedCommitSha;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
