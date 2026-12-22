@@ -1,5 +1,6 @@
 package com.parasparte12.javaproject.services.indexing;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -58,6 +59,14 @@ public class VectorChunkStore {
         return jdbcTemplate.update(
                 "DELETE FROM " + table + " WHERE " + REPO + " = ? AND " + RUN + " IS NOT NULL AND " + RUN + " <> ?",
                 repoId.toString(), activeRunId == null ? "" : activeRunId);
+    }
+
+    /** Distinct file paths in one run (a null run id means the old untagged chunks), sorted. */
+    public List<String> listFilePaths(UUID repoId, String runId) {
+        return jdbcTemplate.queryForList(
+                "SELECT DISTINCT metadata->>'filePath' AS path FROM " + table + " WHERE " + REPO
+                        + " = ? AND coalesce(" + RUN + ", '') = ? ORDER BY path",
+                String.class, repoId.toString(), runId == null ? "" : runId);
     }
 
     /** Counts the chunks of one run; a null run id counts the old untagged chunks. */
