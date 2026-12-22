@@ -1,7 +1,7 @@
-import { MessageSquareCode } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 import { AppShell } from "../components/AppShell";
+import ChatView from "../components/chat/ChatView";
 import PageHeader from "../components/dashboard/PageHeader";
 import { useRepository } from "../hooks/useRepos";
 import { RequireAuth } from "../provider/RequireAuth";
@@ -19,18 +19,7 @@ export default function ChatPage() {
           description="Chat with your repository"
         />
         <div className="dash-content">
-          <div className="dash-empty">
-            <div className="dash-empty-icon">
-              <MessageSquareCode size={20} />
-            </div>
-            <p className="dash-empty-title">Chat is coming in the next step</p>
-            <p className="dash-empty-text">
-              Once indexing is built, you'll ask questions about this repository here.
-            </p>
-            <Link to="/dashboard" className="dash-btn">
-              Back to repositories
-            </Link>
-          </div>
+          <ChatView repoId={repoId} />
         </div>
       </AppShell>
     </RequireAuth>
