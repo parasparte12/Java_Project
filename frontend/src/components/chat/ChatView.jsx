@@ -9,6 +9,7 @@ import ChatSidebar from "./ChatSidebar";
 import IndexingState from "./IndexingState";
 import IndexUpdate from "../dashboard/IndexUpdate";
 import {
+  chatKeys,
   useChatMessages,
   useChatSessions,
   useCreateChatSession,
@@ -51,13 +52,16 @@ export default function ChatView({ repoId }) {
   const messagesQuery = useChatMessages(sessionId);
   const { send, stop, streaming, streamText } = useStreamChat(sessionId);
 
-  // first visit: create one chat automatically
+  // first visit: create one chat automatically. The ref stops a second call from this component;
+  // isMutating also covers a remount (for example React StrictMode or the auth check) while the first
+  // call is still running. The server reuses an empty chat as a last safety net.
   useEffect(() => {
     if (!ready || sessionsQuery.isLoading) return;
     if (
       !sessionsQuery.isSuccess ||
       (sessionsQuery.data?.length ?? 0) > 0 ||
-      autoCreateRef.current
+      autoCreateRef.current ||
+      queryClient.isMutating({ mutationKey: chatKeys.createSession(repoId) }) > 0
     ) {
       return;
     }
@@ -69,7 +73,7 @@ export default function ChatView({ repoId }) {
         autoCreateRef.current = false;
       },
     });
-  }, [ready, sessionsQuery.isLoading, sessionsQuery.isSuccess, sessionsQuery.data, createSession]);
+  }, [ready, sessionsQuery.isLoading, sessionsQuery.isSuccess, sessionsQuery.data, createSession, queryClient, repoId]);
 
   if (repoQuery.isLoading) {
     return (

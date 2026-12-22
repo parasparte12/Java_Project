@@ -31,6 +31,9 @@ export default function ChatMessages({ repo, messages, streamText, streaming, is
               message.content
             )}
           </div>
+          {message.role === "ASSISTANT" && message.stopped && (
+            <p className="chat-stopped">Stopped: this answer was cut short.</p>
+          )}
           {message.role === "ASSISTANT" && (
             <CitationChips repo={repo} citations={message.citations} />
           )}

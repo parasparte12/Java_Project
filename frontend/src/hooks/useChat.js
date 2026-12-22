@@ -7,6 +7,7 @@ import { streamChatMessage } from "../lib/streamChat";
 
 export const chatKeys = {
   sessions: (repositoryId) => ["chat", "sessions", repositoryId],
+  createSession: (repositoryId) => ["chat", "create-session", repositoryId],
   messages: (sessionId) => ["chat", "messages", sessionId ?? ""],
   status: (repositoryId) => ["chat", "index-status", repositoryId],
 };
@@ -31,10 +32,17 @@ export function useCreateChatSession(repositoryId) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    // the key lets ChatView see a creation that is still running, even after it remounted
+    mutationKey: chatKeys.createSession(repositoryId),
     mutationFn: (title) => api.createSession(repositoryId, title),
     onSuccess: (session) => {
+      // show the chat in the list right away (the server may return an existing empty chat)
+      queryClient.setQueryData(chatKeys.sessions(repositoryId), (prev) => [
+        session,
+        ...(prev ?? []).filter((s) => s.id !== session.id),
+      ]);
       queryClient.invalidateQueries({ queryKey: chatKeys.sessions(repositoryId) });
-      queryClient.setQueryData(chatKeys.messages(session.id), []);
+      queryClient.setQueryData(chatKeys.messages(session.id), (prev) => prev ?? []);
     },
     onError: (error) => {
       toast.error(error?.message || "Could not create chat");
@@ -53,6 +61,12 @@ export function useRepoIndexStatus(repositoryId, enabled) {
       return status === "READY" || status === "FAILED" ? false : 2000;
     },
   });
+}
+
+/** Adds a message to the list unless it is already there (Stop and the stream can both deliver it). */
+function withMessage(prev, message) {
+  const list = prev ?? [];
+  return list.some((m) => m.id === message.id) ? list : [...list, message];
 }
 
 /** Sends a question and streams the answer into the cached message list. */
@@ -98,7 +112,7 @@ export function useStreamChat(sessionId) {
           },
           onToken: (token) => setStreamText((prev) => prev + token),
           onAssistantMessage: (message) => {
-            queryClient.setQueryData(key, (prev) => [...(prev ?? []), message]);
+            queryClient.setQueryData(key, (prev) => withMessage(prev, message));
             setStreamText("");
           },
           onError: (err) => toast.error(err.message),
@@ -121,10 +135,26 @@ export function useStreamChat(sessionId) {
     [sessionId, streaming, queryClient],
   );
 
-  const stop = useCallback(() => {
-    abortRef.current?.abort();
-    setStreaming(false);
-  }, []);
+  /**
+   * Asks the server to stop: it cancels the model and saves the text so far as a "stopped" answer.
+   * The request is aborted afterwards in any case, so Stop always works even if the server call fails.
+   */
+  const stop = useCallback(async () => {
+    const controller = abortRef.current;
+    if (!controller || !sessionId) return;
+    try {
+      const saved = await api.stopReply(sessionId);
+      if (saved) {
+        queryClient.setQueryData(chatKeys.messages(sessionId), (prev) => withMessage(prev, saved));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save the partial answer");
+    } finally {
+      controller.abort();
+      setStreamText("");
+      setStreaming(false);
+    }
+  }, [sessionId, queryClient]);
 
   return { send, stop, streaming, streamText };
 }
