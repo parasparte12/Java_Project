@@ -80,6 +80,7 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **Line-level citations** | Every answer shows the source file and line range (for example `services/UserService.java:12-48`) as chips that open on GitHub at those lines. |
 | **Re-index** | Rebuild the index of a ready repository with one click to pick up new code. |
 | **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
+| **Retrieval evaluation** | Store test questions per repository with the files they should find, run them through retrieval and compare runs (hit@k, MRR, average chunks, keyword recall). A button adds 8 default questions. |
 | **Restart recovery** | If the backend stops during indexing, the repository is marked as interrupted on the next start so it can be retried. |
 | **Chat sessions** | Multiple conversations per repo, saved in the database. |
 | **Code blocks** | Rendered Markdown with copy and download buttons. |
@@ -148,6 +149,18 @@ The server streams the answer using **SSE (Server-Sent Events)**, a one-way live
 | `assistant_message` | The full answer plus citations |
 | `done` | The stream is finished |
 
+### Measuring retrieval quality
+
+The answer can only be as good as the code chunks that retrieval finds. The **Evaluate** link on a repository card opens a page to measure this without calling the chat model:
+
+1. Add test questions, each with the file paths a good answer should be based on (for example `src/auth/LoginService.java`, or a folder such as `src/auth/`). **Add default questions** creates up to 8 common questions (purpose, entry point, build tool, authentication, configuration, tests, data model, API routes) with files picked from the index.
+2. Click **Run evaluation** with a label such as `baseline`. Every question goes through the same retrieval that chat uses.
+3. Compare runs in the table:
+   - **Hit@k**: share of questions where an expected file is among the top k chunks.
+   - **MRR** (mean reciprocal rank): 1.000 when the first chunk is always from an expected file, 0.500 when it is usually the second.
+   - **Avg chunks**: how many chunks were returned per question.
+   - **Keyword recall**: share of the optional keywords found in the retrieved text.
+
 ---
 
 ## Tech stack
@@ -182,7 +195,7 @@ Java_Project/
 │       ├── config/               # Security, CORS, crypto, async executor
 │       ├── controllers/          # Auth, Repo, Chat REST endpoints
 │       ├── dto/                  # Request / response records
-│       ├── entity/               # User, Repository, ChatSession, ChatMessage
+│       ├── entity/               # User, Repository, ChatSession, ChatMessage, EvalQuestion, EvalRun
 │       ├── exceptions/           # Global error handling
 │       ├── repository/           # Spring Data JPA repositories
 │       ├── security/             # OAuth2 user service, current user
@@ -190,12 +203,13 @@ Java_Project/
 │           ├── github/           # GitHub API client and rate limiter
 │           ├── indexing/         # File filter, chunker, indexing service
 │           ├── ai/               # Retriever, prompt builder, SSE streaming
+│           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
 │           ├── ChatService.java
 │           ├── RepoService.java
 │           └── UserService.java
 └── frontend/src/
-    ├── components/               # AppShell, dashboard, chat UI
-    ├── hooks/                    # useAuth, useRepos, useChat
+    ├── components/               # AppShell, dashboard, chat and evaluation UI
+    ├── hooks/                    # useAuth, useRepos, useChat, useEvaluation
     ├── lib/                      # API client, SSE stream reader, helpers
     ├── pages/                    # Landing, Login, Dashboard, Chat
     └── provider/                 # Query, Theme, RequireAuth
@@ -339,6 +353,16 @@ All endpoints need a logged-in session (cookie), except login.
 | GET | `/api/chat/sessions?repositoryId=` | List chats of a repo |
 | GET | `/api/chat/sessions/{id}` | Message history |
 | POST | `/api/chat/sessions/{id}/messages` | Ask a question (SSE stream) |
+
+**Evaluation**
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/repos/{id}/eval/questions` | List test questions |
+| POST | `/api/repos/{id}/eval/questions` | Add a question (`question`, `expectedPaths`, `keywords`) |
+| DELETE | `/api/repos/{id}/eval/questions/{questionId}` | Delete a question |
+| POST | `/api/repos/{id}/eval/questions/seed` | Add the 8 default questions |
+| GET | `/api/repos/{id}/eval/runs` | Last 10 runs with per-question results |
+| POST | `/api/repos/{id}/eval/runs` | Run all questions through retrieval (`label` is optional) |
 
 ---
 
