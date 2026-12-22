@@ -85,11 +85,27 @@ public class Repository {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    /**
+     * Id of the indexing run whose chunks are live in the vector store.
+     * Null for indexes built before run ids existed; those chunks are still searchable.
+     */
+    @Column(name = "active_index_run_id", length = 36)
+    private String activeIndexRunId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /**
+     * True when chat can use this repository: it is READY, or it is being re-indexed
+     * and the previous index (indexedAt is set) is still in place.
+     */
+    public boolean hasSearchableIndex() {
+        return indexStatus == IndexStatus.READY
+                || (indexStatus == IndexStatus.INDEXING && indexedAt != null);
+    }
 
     @PrePersist
     void onCreate() {
