@@ -11,5 +11,6 @@ public record ChatMessageResponse(
         MessageRole role,
         String content,
         List<CitationDto> citations,
-        Instant createdAt) {
+        Instant createdAt,
+        boolean stopped) {
 }

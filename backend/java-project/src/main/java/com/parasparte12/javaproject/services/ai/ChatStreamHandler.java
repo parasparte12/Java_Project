@@ -1,11 +1,12 @@
 package com.parasparte12.javaproject.services.ai;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -17,20 +18,29 @@ import com.parasparte12.javaproject.repository.ChatMessageRepository;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.Disposable;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Generation step: call the chat model via Spring AI and stream tokens to the browser over SSE.
+ * Generation step: streams the model's answer to the browser over SSE and saves it.
+ *
+ * <p>Every running answer is registered by chat session. It ends in exactly one of three ways:
+ * the model finishes (saved normally), the user presses Stop or the browser goes away (the model
+ * request is cancelled and the text so far is saved with {@code stopped = true}), or the model fails
+ * (nothing is saved and the browser gets the error).
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class ChatStreamHandler {
 
-    private final ChatModel chatModel;
+    private final ChatModelTokens chatModelTokens;
     private final ChatMessageRepository chatMessageRepository;
     private final CitationMapper citationMapper;
     private final JsonMapper jsonMapper;
+
+    /** Answers being generated right now, by chat session, so Stop can find them. */
+    private final Map<UUID, ActiveReply> activeReplies = new ConcurrentHashMap<>();
 
     public SseEmitter stream(
             UUID sessionId,
@@ -41,68 +51,165 @@ public class ChatStreamHandler {
             String userPrompt) {
 
         SseEmitter emitter = new SseEmitter(RagSettings.STREAM_TIMEOUT_MS);
-        StringBuilder fullReply = new StringBuilder();
-
-        try {
-            emitter.send(SseEmitter.event()
-                    .name("user_message")
-                    .data(savedUserMessage));
-
-            ChatClient.builder(chatModel)
-                    .build()
-                    .prompt()
-                    .system(systemPrompt)
-                    .messages(history) // earlier turns go between the rules and the new question
-                    .user(userPrompt)
-                    .stream()
-                    .content()
-                    .doOnNext(token -> appendToken(emitter, fullReply, token))
-                    .doOnError(err -> {
-                        log.error("Chat stream error", err);
-                        emitter.completeWithError(err);
-                    })
-                    .doOnComplete(() -> completeStream(
-                            emitter, sessionId, fullReply, citations))
-                    .subscribe();
-        } catch (Exception ex) {
-            emitter.completeWithError(ex);
+        ActiveReply reply = new ActiveReply(sessionId, emitter, citations);
+        ActiveReply previous = activeReplies.put(sessionId, reply);
+        if (previous != null) {
+            previous.finish(true); // only one answer per chat at a time
         }
 
+        emitter.onTimeout(() -> reply.finish(true));
+        emitter.onError(error -> reply.finish(true));  // the browser went away
+        emitter.onCompletion(() -> reply.finish(true)); // does nothing when the reply already ended
+
+        try {
+            emitter.send(SseEmitter.event().name("user_message").data(savedUserMessage));
+            reply.start(chatModelTokens.stream(systemPrompt, history, userPrompt)
+                    .subscribe(reply::append, reply::fail, () -> reply.finish(false)));
+        } catch (Exception ex) {
+            reply.fail(ex);
+        }
         return emitter;
     }
 
-    private void appendToken(SseEmitter emitter, StringBuilder fullReply, String token) {
-        fullReply.append(token);
-        try {
-            // send the token as a JSON string, e.g. "idents" or " the"
-            emitter.send(SseEmitter.event()
-                    .name("token")
-                    .data(jsonMapper.writeValueAsString(token)));
-        } catch (Exception ex) {
-            throw new IllegalStateException(ex);
-        }
+    /**
+     * Stops the answer being generated in this session: cancels the model request and saves the text so far.
+     *
+     * @return the saved partial answer, or empty when nothing was running or no text was generated yet
+     */
+    public Optional<ChatMessageResponse> stop(UUID sessionId) {
+        ActiveReply reply = activeReplies.get(sessionId);
+        return reply == null ? Optional.empty() : Optional.ofNullable(reply.finish(true));
     }
 
-    private void completeStream(
-            SseEmitter emitter,
-            UUID sessionId,
-            StringBuilder fullReply,
-            List<CitationDto> citations) {
-        try {
-            ChatMessage assistant = chatMessageRepository.save(ChatMessage.builder()
-                    .sessionId(sessionId)
-                    .role(MessageRole.ASSISTANT)
-                    .content(fullReply.toString())
-                    .citations(citationMapper.toJson(citations))
-                    .build());
+    /** One answer being streamed. All methods are safe to call from the model thread and the web thread. */
+    private final class ActiveReply {
 
-            emitter.send(SseEmitter.event()
-                    .name("assistant_message")
-                    .data(toMessageResponse(assistant)));
-            emitter.send(SseEmitter.event().name("done").data("[DONE]"));
-            emitter.complete();
-        } catch (Exception ex) {
-            emitter.completeWithError(ex);
+        private final UUID sessionId;
+        private final SseEmitter emitter;
+        private final List<CitationDto> citations;
+        private final StringBuilder text = new StringBuilder();
+        private boolean finished;
+        private Disposable subscription;
+
+        ActiveReply(UUID sessionId, SseEmitter emitter, List<CitationDto> citations) {
+            this.sessionId = sessionId;
+            this.emitter = emitter;
+            this.citations = citations;
+        }
+
+        void start(Disposable modelSubscription) {
+            boolean alreadyFinished;
+            synchronized (this) {
+                subscription = modelSubscription;
+                alreadyFinished = finished;
+            }
+            if (alreadyFinished) {
+                modelSubscription.dispose(); // Stop arrived before the model call was set up
+            }
+        }
+
+        void append(String token) {
+            boolean clientGone = false;
+            synchronized (this) {
+                if (finished) {
+                    return;
+                }
+                text.append(token);
+                try {
+                    // send the token as a JSON string, e.g. "idents" or " the"
+                    emitter.send(SseEmitter.event().name("token").data(jsonMapper.writeValueAsString(token)));
+                } catch (Exception ex) {
+                    clientGone = true;
+                }
+            }
+            if (clientGone) {
+                log.info("Browser left chat {} during an answer; saving the partial answer", sessionId);
+                finish(true);
+            }
+        }
+
+        /**
+         * Ends the reply once: saves it (marked stopped or not), tells the browser, and cancels the model
+         * request when stopped. Returns the saved message, or null if it had already ended or had no text.
+         */
+        ChatMessageResponse finish(boolean stopped) {
+            String content;
+            Disposable modelSubscription;
+            synchronized (this) {
+                if (finished) {
+                    return null;
+                }
+                finished = true;
+                content = text.toString();
+                modelSubscription = subscription;
+            }
+            activeReplies.remove(sessionId, this);
+            if (stopped && modelSubscription != null) {
+                modelSubscription.dispose(); // cancels the HTTP request to Ollama
+            }
+
+            if (stopped && content.isBlank()) {
+                completeQuietly();
+                return null;
+            }
+            try {
+                ChatMessage saved = chatMessageRepository.save(ChatMessage.builder()
+                        .sessionId(sessionId)
+                        .role(MessageRole.ASSISTANT)
+                        .content(content)
+                        .citations(citationMapper.toJson(citations))
+                        .stopped(stopped)
+                        .build());
+                ChatMessageResponse response = toMessageResponse(saved);
+                if (stopped) {
+                    log.info("Answer in chat {} stopped after {} characters", sessionId, content.length());
+                }
+                sendQuietly("assistant_message", response);
+                sendQuietly("done", "[DONE]");
+                completeQuietly();
+                return response;
+            } catch (Exception ex) {
+                log.error("Could not save the answer in chat {}", sessionId, ex);
+                completeWithErrorQuietly(ex);
+                return null;
+            }
+        }
+
+        void fail(Throwable error) {
+            synchronized (this) {
+                if (finished) {
+                    return;
+                }
+                finished = true;
+            }
+            activeReplies.remove(sessionId, this);
+            log.error("Chat stream error in chat {}", sessionId, error);
+            completeWithErrorQuietly(error);
+        }
+
+        /** The browser may already be gone (it pressed Stop or closed the tab), so sending can fail. */
+        private void sendQuietly(String event, Object data) {
+            try {
+                emitter.send(SseEmitter.event().name(event).data(data));
+            } catch (Exception ex) {
+                log.debug("Could not send {} to chat {}: {}", event, sessionId, ex.getMessage());
+            }
+        }
+
+        private void completeQuietly() {
+            try {
+                emitter.complete();
+            } catch (Exception ex) {
+                log.debug("Stream of chat {} was already closed", sessionId);
+            }
+        }
+
+        private void completeWithErrorQuietly(Throwable error) {
+            try {
+                emitter.completeWithError(error);
+            } catch (Exception ex) {
+                log.debug("Stream of chat {} was already closed", sessionId);
+            }
         }
     }
 
@@ -112,6 +219,7 @@ public class ChatStreamHandler {
                 message.getRole(),
                 message.getContent(),
                 citationMapper.fromJson(message.getCitations()),
-                message.getCreatedAt());
+                message.getCreatedAt(),
+                message.isStopped());
     }
 }

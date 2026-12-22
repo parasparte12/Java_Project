@@ -44,6 +44,14 @@ public class ChatMessage {
     @Column(columnDefinition = "TEXT")
     private String citations;
 
+    /**
+     * True when the user pressed Stop and this is the part of the answer generated until then.
+     * The database default lets Hibernate add the column to an existing table with rows in it.
+     */
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    @Builder.Default
+    private boolean stopped = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

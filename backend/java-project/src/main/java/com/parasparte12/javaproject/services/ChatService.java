@@ -1,6 +1,7 @@
 package com.parasparte12.javaproject.services;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -58,6 +59,18 @@ public class ChatService {
         String title = request.title() != null && !request.title().isBlank()
                 ? request.title()
                 : "Chat with " + repo.getFullName();
+
+        // Reuse the newest chat if nothing was asked in it yet, so a double first visit or repeated
+        // "New chat" clicks do not leave a pile of empty chats.
+        Optional<ChatSession> emptyChat = chatSessionRepository
+                .findByUserIdAndRepositoryIdOrderByCreatedAtDesc(userId, repo.getId()).stream()
+                .findFirst()
+                .filter(latest -> !chatMessageRepository.existsBySessionId(latest.getId()));
+        if (emptyChat.isPresent()) {
+            ChatSession reused = emptyChat.get();
+            reused.setTitle(title);
+            return toSessionResponse(chatSessionRepository.save(reused));
+        }
 
         ChatSession session = ChatSession.builder()
                 .userId(userId)
@@ -131,6 +144,16 @@ public class ChatService {
                 userPrompt);
     }
 
+    /**
+     * Stops the answer being generated in this chat and saves the text so far, marked as stopped.
+     *
+     * @return the saved partial answer, or empty when no answer was running or it had no text yet
+     */
+    public Optional<ChatMessageResponse> stopReply(UUID userId, UUID sessionId) {
+        ChatSession session = requireSession(userId, sessionId);
+        return chatStreamHandler.stop(session.getId());
+    }
+
     private static String lastUserQuestion(List<ConversationHistory.Turn> earlier) {
         for (int i = earlier.size() - 1; i >= 0; i--) {
             if (earlier.get(i).role() == MessageRole.USER) {
@@ -154,6 +177,7 @@ public class ChatService {
                 message.getRole(),
                 message.getContent(),
                 citationMapper.fromJson(message.getCitations()),
-                message.getCreatedAt());
+                message.getCreatedAt(),
+                message.isStopped());
     }
 }
