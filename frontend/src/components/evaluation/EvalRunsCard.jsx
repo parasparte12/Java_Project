@@ -10,12 +10,14 @@ import "./evaluation.css";
 export default function EvalRunsCard({ repoId, runs, selectedRunId, onSelect, canRun }) {
   const runEvaluation = useRunEvaluation(repoId);
   const [label, setLabel] = useState(runs.length === 0 ? "baseline" : "");
+  const [hybrid, setHybrid] = useState(true);
 
   function handleRun(event) {
     event.preventDefault();
-    runEvaluation.mutate(label.trim() || "run", {
-      onSuccess: (run) => onSelect(run.id),
-    });
+    runEvaluation.mutate(
+      { label: label.trim() || (hybrid ? "hybrid" : "vector-only"), hybrid },
+      { onSuccess: (run) => onSelect(run.id) },
+    );
   }
 
   return (
@@ -31,6 +33,27 @@ export default function EvalRunsCard({ repoId, runs, selectedRunId, onSelect, ca
       </div>
 
       <form className="eval-run-form" onSubmit={handleRun}>
+        <fieldset className="eval-mode">
+          <legend>Retrieval mode</legend>
+          <label>
+            <input
+              type="radio"
+              name="retrieval-mode"
+              checked={hybrid}
+              onChange={() => setHybrid(true)}
+            />
+            Hybrid search (vector + keyword + re-rank)
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="retrieval-mode"
+              checked={!hybrid}
+              onChange={() => setHybrid(false)}
+            />
+            Vector only (baseline, top 8)
+          </label>
+        </fieldset>
         <input
           className="eval-input"
           value={label}
@@ -58,6 +81,7 @@ export default function EvalRunsCard({ repoId, runs, selectedRunId, onSelect, ca
               <tr>
                 <th>Date</th>
                 <th>Label</th>
+                <th>Mode</th>
                 <th>Questions</th>
                 <th title="Share of questions where an expected file is in the top k chunks">
                   Hit@k
@@ -78,6 +102,7 @@ export default function EvalRunsCard({ repoId, runs, selectedRunId, onSelect, ca
                 >
                   <td>{new Date(run.createdAt).toLocaleString()}</td>
                   <td>{run.label}</td>
+                  <td>{modeLabel(run.retrievalMode)}</td>
                   <td>{run.questionCount}</td>
                   <td>
                     {formatPercent(run.hitAtK)} <span className="eval-muted">@{run.k}</span>
@@ -93,4 +118,11 @@ export default function EvalRunsCard({ repoId, runs, selectedRunId, onSelect, ca
       )}
     </section>
   );
+}
+
+/** Older runs were saved before the mode was stored, so they show a dash. */
+function modeLabel(mode) {
+  if (mode === "hybrid") return "Hybrid";
+  if (mode === "vector") return "Vector only";
+  return "-";
 }

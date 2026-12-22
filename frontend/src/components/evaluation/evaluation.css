@@ -116,6 +116,30 @@
   gap: 0.5rem;
 }
 
+.eval-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.875rem;
+}
+
+.eval-mode legend {
+  float: left;
+  margin-right: 0.5rem;
+  font-weight: 600;
+}
+
+.eval-mode label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  cursor: pointer;
+}
+
 .eval-run-form .eval-input {
   flex: 1;
   min-width: 14rem;

@@ -1,6 +1,6 @@
 import { CheckCircle2, XCircle } from "lucide-react";
 
-import { formatPercent } from "./format";
+import { formatDecimal, formatPercent } from "./format";
 import "./evaluation.css";
 
 /** Per-question results of one run, so misses can be investigated. */
@@ -10,7 +10,10 @@ export default function EvalRunDetails({ run }) {
       <div className="eval-card-head">
         <div>
           <h2>Details: {run.label}</h2>
-          <p>{new Date(run.createdAt).toLocaleString()}</p>
+          <p>
+            {new Date(run.createdAt).toLocaleString()}
+            {run.retrievalMode && ` - mode: ${run.retrievalMode}`}
+          </p>
         </div>
       </div>
 
@@ -21,7 +24,9 @@ export default function EvalRunDetails({ run }) {
               <th>Question</th>
               <th>Result</th>
               <th>Expected</th>
-              <th>Top retrieved files</th>
+              <th title="Number in brackets: vector similarity of the best chunk of that file (missing when the file came only from keyword search)">
+                Top retrieved files (similarity)
+              </th>
               <th>Keywords</th>
             </tr>
           </thead>
@@ -41,7 +46,7 @@ export default function EvalRunDetails({ run }) {
                   )}
                 </td>
                 <td className="eval-paths">{result.expectedPaths.join("\n")}</td>
-                <td className="eval-paths">{result.topPaths.join("\n") || "-"}</td>
+                <td className="eval-paths">{topFilesText(result) || "-"}</td>
                 <td>{formatPercent(result.keywordRecall)}</td>
               </tr>
             ))}
@@ -50,4 +55,14 @@ export default function EvalRunDetails({ run }) {
       </div>
     </section>
   );
+}
+
+/** One line per file: "path (0.712)". Older runs have no similarities. */
+function topFilesText(result) {
+  return result.topPaths
+    .map((path, i) => {
+      const similarity = result.topSimilarities?.[i];
+      return similarity == null ? path : `${path} (${formatDecimal(similarity, 3)})`;
+    })
+    .join("\n");
 }

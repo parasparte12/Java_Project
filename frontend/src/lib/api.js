@@ -83,12 +83,14 @@
  * @property {number} chunksReturned
  * @property {number | null} keywordRecall
  * @property {string[]} topPaths
+ * @property {(number | null)[] | undefined} topSimilarities
  */
 
 /**
  * @typedef {Object} EvalRun
  * @property {string} id
  * @property {string} label
+ * @property {"hybrid" | "vector" | null} retrievalMode
  * @property {number} k
  * @property {number} questionCount
  * @property {number} hitAtK
@@ -196,9 +198,10 @@ export const api = {
   /** @returns {Promise<EvalRun[]>} */
   listEvalRuns: (repoId) => apiFetch(`/api/repos/${repoId}/eval/runs`),
   /** @returns {Promise<EvalRun>} */
-  runEvaluation: (repoId, label) =>
+  /** @param {boolean} hybrid true: hybrid search, false: vector search only */
+  runEvaluation: (repoId, label, hybrid) =>
     apiFetch(`/api/repos/${repoId}/eval/runs`, {
       method: "POST",
-      body: JSON.stringify({ label }),
+      body: JSON.stringify({ label, hybrid }),
     }),
 };

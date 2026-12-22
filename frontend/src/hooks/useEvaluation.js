@@ -57,10 +57,11 @@ export function useRunEvaluation(repoId) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (label) => api.runEvaluation(repoId, label),
+    /** @param {{ label: string, hybrid: boolean }} options */
+    mutationFn: ({ label, hybrid }) => api.runEvaluation(repoId, label, hybrid),
     onSuccess: (run) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.evaluation.runs(repoId) });
-      toast.success(`Run "${run.label}" finished`, {
+      toast.success(`Run "${run.label}" (${run.retrievalMode ?? "default"}) finished`, {
         description: `hit@${run.k}: ${Math.round(run.hitAtK * 100)}%, MRR: ${run.mrr.toFixed(3)}`,
       });
     },
