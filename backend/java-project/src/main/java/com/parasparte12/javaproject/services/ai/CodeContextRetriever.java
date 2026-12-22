@@ -1,6 +1,5 @@
 package com.parasparte12.javaproject.services.ai;
 
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.ai.document.Document;
@@ -8,6 +7,8 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Service;
+
+import com.parasparte12.javaproject.entity.Repository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -20,11 +21,15 @@ public class CodeContextRetriever {
     private final VectorStore vectorStore;
     private final CitationMapper citationMapper;
 
-    public RetrievedContext retrieve(UUID repositoryId, String question) {
-        // Only search chunks that belong to this repository
-        var filter = new FilterExpressionBuilder()
-                .eq(RagSettings.METADATA_REPO_ID, repositoryId.toString())
-                .build();
+    public RetrievedContext retrieve(Repository repository, String question) {
+        // Only search chunks of this repository, and only those of its active indexing run,
+        // so chunks of a re-index that is still running (or failed) never show up.
+        var b = new FilterExpressionBuilder();
+        var byRepo = b.eq(RagSettings.METADATA_REPO_ID, repository.getId().toString());
+        String activeRunId = repository.getActiveIndexRunId();
+        var filter = activeRunId == null
+                ? byRepo.build() // index built before run ids existed
+                : b.and(byRepo, b.eq(RagSettings.METADATA_RUN_ID, activeRunId)).build();
 
         var search = SearchRequest.builder()
                 .query(question)

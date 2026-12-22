@@ -12,7 +12,6 @@ import com.parasparte12.javaproject.dto.ChatSessionResponse;
 import com.parasparte12.javaproject.dto.CreateChatSessionRequest;
 import com.parasparte12.javaproject.entity.ChatMessage;
 import com.parasparte12.javaproject.entity.ChatSession;
-import com.parasparte12.javaproject.entity.IndexStatus;
 import com.parasparte12.javaproject.entity.MessageRole;
 import com.parasparte12.javaproject.entity.Repository;
 import com.parasparte12.javaproject.exceptions.BadRequestException;
@@ -48,7 +47,7 @@ public class ChatService {
     @Transactional
     public ChatSessionResponse createSession(UUID userId, CreateChatSessionRequest request) {
         Repository repo = repoService.requireOwned(request.repositoryId(), userId);
-        if (repo.getIndexStatus() != IndexStatus.READY) {
+        if (!repo.hasSearchableIndex()) {
             throw new BadRequestException("Repository must be indexed before chatting");
         }
 
@@ -90,10 +89,10 @@ public class ChatService {
     }
 
     public SseEmitter streamReply(UUID userId, UUID sessionId, String userContent) {
-        // 1. Ensure the session exists and the repo is indexed
+        // 1. Ensure the session exists and the repo has an index (a re-index may be running)
         ChatSession session = requireSession(userId, sessionId);
         Repository repo = repoService.requireOwned(session.getRepositoryId(), userId);
-        if (repo.getIndexStatus() != IndexStatus.READY) {
+        if (!repo.hasSearchableIndex()) {
             throw new BadRequestException("Repository is not ready for chat");
         }
 
@@ -105,7 +104,7 @@ public class ChatService {
                 .build());
 
         // 3. RAG retrieval - find code chunks similar to the question
-        var retrievedContext = codeContextRetriever.retrieve(repo.getId(), userContent);
+        var retrievedContext = codeContextRetriever.retrieve(repo, userContent);
 
         // 4. Build LLM prompts from retrieved context + question
         String systemPrompt = chatPromptBuilder.systemPrompt(repo.getFullName());
