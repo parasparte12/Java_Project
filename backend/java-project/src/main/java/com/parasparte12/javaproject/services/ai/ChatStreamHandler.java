@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -36,6 +37,7 @@ public class ChatStreamHandler {
             ChatMessageResponse savedUserMessage,
             List<CitationDto> citations,
             String systemPrompt,
+            List<Message> history,
             String userPrompt) {
 
         SseEmitter emitter = new SseEmitter(RagSettings.STREAM_TIMEOUT_MS);
@@ -50,6 +52,7 @@ public class ChatStreamHandler {
                     .build()
                     .prompt()
                     .system(systemPrompt)
+                    .messages(history) // earlier turns go between the rules and the new question
                     .user(userPrompt)
                     .stream()
                     .content()

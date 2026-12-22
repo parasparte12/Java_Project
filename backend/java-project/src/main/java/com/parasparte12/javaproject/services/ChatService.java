@@ -22,6 +22,9 @@ import com.parasparte12.javaproject.services.ai.ChatPromptBuilder;
 import com.parasparte12.javaproject.services.ai.ChatStreamHandler;
 import com.parasparte12.javaproject.services.ai.CitationMapper;
 import com.parasparte12.javaproject.services.ai.CodeContextRetriever;
+import com.parasparte12.javaproject.services.ai.ConversationHistory;
+import com.parasparte12.javaproject.services.ai.FollowUpRewriter;
+import com.parasparte12.javaproject.services.ai.RagProperties;
 
 import lombok.RequiredArgsConstructor;
 
@@ -43,6 +46,7 @@ public class ChatService {
     private final ChatPromptBuilder chatPromptBuilder;
     private final ChatStreamHandler chatStreamHandler;
     private final CitationMapper citationMapper;
+    private final RagProperties ragProperties;
 
     @Transactional
     public ChatSessionResponse createSession(UUID userId, CreateChatSessionRequest request) {
@@ -96,19 +100,26 @@ public class ChatService {
             throw new BadRequestException("Repository is not ready for chat");
         }
 
-        // 2. Persist the user's message
+        // 2. Load the earlier messages (before saving the new one), then persist the user's message
+        List<ConversationHistory.Turn> earlier = chatMessageRepository
+                .findBySessionIdOrderByCreatedAtAsc(session.getId()).stream()
+                .map(m -> new ConversationHistory.Turn(m.getRole(), m.getContent()))
+                .toList();
         ChatMessage userMessage = chatMessageRepository.save(ChatMessage.builder()
                 .sessionId(session.getId())
                 .role(MessageRole.USER)
                 .content(userContent)
                 .build());
 
-        // 3. RAG retrieval - find code chunks similar to the question
-        var retrievedContext = codeContextRetriever.retrieve(repo, userContent);
+        // 3. RAG retrieval - a follow-up like "how is it stored?" is searched together with the previous question
+        String searchQuery = FollowUpRewriter.searchQuery(userContent, lastUserQuestion(earlier));
+        var retrievedContext = codeContextRetriever.retrieve(repo, searchQuery);
 
-        // 4. Build LLM prompts from retrieved context + question
+        // 4. Build LLM prompts: rules, recent conversation (bounded), retrieved context + question
         String systemPrompt = chatPromptBuilder.systemPrompt(repo.getFullName());
-        String userPrompt = chatPromptBuilder.userPrompt(retrievedContext.contextText(), userContent);
+        var history = chatPromptBuilder.historyMessages(ConversationHistory.select(
+                earlier, ragProperties.historyMessages(), ragProperties.historyMaxChars()));
+        String userPrompt = chatPromptBuilder.userPrompt(retrievedContext, userContent);
 
         // 5. Stream the model's response to the client (SSE)
         return chatStreamHandler.stream(
@@ -116,7 +127,17 @@ public class ChatService {
                 toMessageResponse(userMessage),
                 retrievedContext.citations(),
                 systemPrompt,
+                history,
                 userPrompt);
+    }
+
+    private static String lastUserQuestion(List<ConversationHistory.Turn> earlier) {
+        for (int i = earlier.size() - 1; i >= 0; i--) {
+            if (earlier.get(i).role() == MessageRole.USER) {
+                return earlier.get(i).content();
+            }
+        }
+        return null;
     }
 
     private ChatSessionResponse toSessionResponse(ChatSession session) {
