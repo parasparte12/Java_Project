@@ -40,6 +40,31 @@
  * @property {string | null} errorMessage
  */
 
+/**
+ * @typedef {Object} ChatSession
+ * @property {string} id
+ * @property {string} repositoryId
+ * @property {string} title
+ * @property {string} createdAt
+ */
+
+/**
+ * @typedef {Object} Citation
+ * @property {string} filePath
+ * @property {number | null} startLine
+ * @property {number | null} endLine
+ * @property {string | null} language
+ */
+
+/**
+ * @typedef {Object} ChatMessage
+ * @property {string} id
+ * @property {"USER" | "ASSISTANT"} role
+ * @property {string} content
+ * @property {Citation[]} citations
+ * @property {string} createdAt
+ */
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -104,4 +129,16 @@ export const api = {
   startIndex: (id) => apiFetch(`/api/repos/${id}/index`, { method: "POST" }),
   /** @returns {Promise<IndexStatusResponse>} */
   indexStatus: (id) => apiFetch(`/api/repos/${id}/status`),
+
+  /** @returns {Promise<ChatSession>} */
+  createSession: (repositoryId, title) =>
+    apiFetch("/api/chat/sessions", {
+      method: "POST",
+      body: JSON.stringify({ repositoryId, title }),
+    }),
+  /** @returns {Promise<ChatSession[]>} */
+  listSessions: (repositoryId) =>
+    apiFetch(`/api/chat/sessions?repositoryId=${encodeURIComponent(repositoryId)}`),
+  /** @returns {Promise<ChatMessage[]>} */
+  getMessages: (sessionId) => apiFetch(`/api/chat/sessions/${sessionId}`),
 };
