@@ -13,12 +13,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.parasparte12.javaproject.dto.FreshnessResponse;
 import com.parasparte12.javaproject.dto.IndexStatusResponse;
 import com.parasparte12.javaproject.dto.RepositoryResponse;
 import com.parasparte12.javaproject.entity.Repository;
 import com.parasparte12.javaproject.exceptions.BadRequestException;
 import com.parasparte12.javaproject.security.CurrentUser;
 import com.parasparte12.javaproject.services.RepoService;
+import com.parasparte12.javaproject.services.indexing.IndexFreshnessService;
 import com.parasparte12.javaproject.services.indexing.IndexingService;
 
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class RepoController {
     private final CurrentUser currentUser;
     private final RepoService repoService;
     private final IndexingService indexingService;
+    private final IndexFreshnessService freshnessService;
 
     @GetMapping
     public List<RepositoryResponse> list(
@@ -50,12 +53,34 @@ public class RepoController {
         return repoService.toResponse(repoService.requireOwned(id, userId));
     }
 
+    /** Full rebuild of the index. */
     @PostMapping("/{id}/index")
     public ResponseEntity<RepositoryResponse> index(@PathVariable UUID id) {
+        return startJob(id, false);
+    }
+
+    /** Incremental update: embeds only added and changed files and removes deleted ones. */
+    @PostMapping("/{id}/sync")
+    public ResponseEntity<RepositoryResponse> sync(@PathVariable UUID id) {
+        return startJob(id, true);
+    }
+
+    /** Whether the index is behind the default branch on GitHub (cached for a short time). */
+    @GetMapping("/{id}/freshness")
+    public FreshnessResponse freshness(@PathVariable UUID id) {
+        UUID userId = currentUser.require().getId();
+        return freshnessService.check(id, userId);
+    }
+
+    private ResponseEntity<RepositoryResponse> startJob(UUID id, boolean incremental) {
         UUID userId = currentUser.require().getId();
         Repository repo = indexingService.startIndexing(id, userId); // validates + sets INDEXING
         try {
-            indexingService.indexAsync(id, userId);                  // background thread does the work
+            if (incremental) {                                       // background thread does the work
+                indexingService.syncAsync(id, userId);
+            } else {
+                indexingService.indexAsync(id, userId);
+            }
         } catch (TaskRejectedException ex) {
             // The indexing queue is full: undo the INDEXING flag so the repo does not stay stuck.
             indexingService.finishFailedRun(id, null, QUEUE_FULL_MESSAGE);
