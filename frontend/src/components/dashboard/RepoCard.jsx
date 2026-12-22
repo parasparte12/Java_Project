@@ -99,6 +99,11 @@ export default function RepoCard({ repo }) {
         {isFailed && repo.errorMessage && (
           <IndexErrorAlert message={repo.errorMessage} />
         )}
+
+        {/* READY with an error: the last re-index failed, but the previous index still works */}
+        {isReady && repo.errorMessage && (
+          <IndexErrorAlert title="Last re-index failed" message={repo.errorMessage} />
+        )}
       </div>
 
       <div className="repo-card-foot">
@@ -115,6 +120,16 @@ export default function RepoCard({ repo }) {
         <div className="repo-actions">
           {isReady && (
             <>
+              <button
+                type="button"
+                className="dash-btn dash-btn-sm"
+                disabled={indexMutation.isPending}
+                onClick={() => indexMutation.mutate(repo.id)}
+                title="Rebuild the index from the latest code"
+              >
+                {indexMutation.isPending ? <Spinner /> : <RotateCcw size={14} />}
+                Re-index
+              </button>
               <button type="button" className="dash-btn dash-btn-sm" onClick={openChat}>
                 <MessageSquare size={14} />
                 Chat
@@ -128,6 +143,14 @@ export default function RepoCard({ repo }) {
                 <ArrowRight size={14} />
               </button>
             </>
+          )}
+
+          {/* during a re-index the previous index is still searchable */}
+          {isIndexing && repo.indexedAt && (
+            <button type="button" className="dash-btn dash-btn-sm" onClick={openChat}>
+              <MessageSquare size={14} />
+              Chat
+            </button>
           )}
 
           {isIndexing && (
