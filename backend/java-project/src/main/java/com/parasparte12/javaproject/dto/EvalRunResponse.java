@@ -7,6 +7,7 @@ import java.util.UUID;
 public record EvalRunResponse(
         UUID id,
         String label,
+        String retrievalMode,
         int k,
         int questionCount,
         double hitAtK,

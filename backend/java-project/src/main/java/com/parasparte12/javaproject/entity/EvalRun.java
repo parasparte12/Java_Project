@@ -38,6 +38,10 @@ public class EvalRun {
     @Column(nullable = false, length = 100)
     private String label;
 
+    /** "hybrid" or "vector"; null for runs made before the mode was recorded. */
+    @Column(name = "retrieval_mode", length = 20)
+    private String retrievalMode;
+
     /** How many chunks retrieval was allowed to return per question. */
     @Column(nullable = false)
     private int k;

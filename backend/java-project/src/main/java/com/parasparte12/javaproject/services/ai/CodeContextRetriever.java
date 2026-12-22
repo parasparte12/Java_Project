@@ -46,6 +46,16 @@ public class CodeContextRetriever {
         return hybridRetriever.search(repository, question);
     }
 
+    /** Same as {@link #search(Repository, String)}, but with an explicit mode (used by the evaluation). */
+    public List<Document> search(Repository repository, String question, boolean hybrid) {
+        return hybridRetriever.search(repository, question, hybrid);
+    }
+
+    /** The mode chat uses: {@code app.rag.hybrid-enabled}. */
+    public boolean hybridEnabled() {
+        return ragProperties.hybridEnabled();
+    }
+
     /** How many chunks {@link #search} returns at most. */
     public int topK() {
         return ragProperties.topK();

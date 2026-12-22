@@ -2,8 +2,10 @@ package com.parasparte12.javaproject.services.evaluation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -120,31 +122,33 @@ public class EvaluationService {
      * Runs every question through retrieval and stores the scores. Deliberately not one transaction:
      * each question needs an embedding call, and a database connection should not wait for that.
      */
-    public EvalRunResponse runEvaluation(UUID userId, UUID repoId, String label) {
+    public EvalRunResponse runEvaluation(UUID userId, UUID repoId, String label, Boolean hybrid) {
         Repository repo = requireSearchable(userId, repoId);
         List<EvalQuestion> questions = questionRepository.findByRepositoryIdOrderByCreatedAtAsc(repoId);
         if (questions.isEmpty()) {
             throw new BadRequestException("Add some evaluation questions first");
         }
 
+        boolean useHybrid = hybrid != null ? hybrid : retriever.hybridEnabled();
         int k = retriever.topK();
         List<QuestionScore> scores = new ArrayList<>();
         List<EvalQuestionResult> results = new ArrayList<>();
         for (EvalQuestion question : questions) {
-            List<RetrievedChunk> chunks = retriever.search(repo, question.getQuestion()).stream()
-                    .map(EvaluationService::toChunk)
-                    .toList();
+            List<Document> documents = retriever.search(repo, question.getQuestion(), useHybrid);
+            List<RetrievedChunk> chunks = documents.stream().map(EvaluationService::toChunk).toList();
             List<String> expected = lines(question.getExpectedPaths());
             QuestionScore score = RetrievalMetrics.score(expected, lines(question.getKeywords()), chunks, k);
             scores.add(score);
+            TopFiles top = topFiles(documents);
             results.add(new EvalQuestionResult(question.getQuestion(), expected, score.hit(), score.firstHitRank(),
-                    score.chunksReturned(), score.keywordRecall(), topPaths(chunks)));
+                    score.chunksReturned(), score.keywordRecall(), top.paths(), top.similarities()));
         }
 
         RetrievalMetrics.Summary summary = RetrievalMetrics.summarize(scores);
         EvalRun run = runRepository.save(EvalRun.builder()
                 .repositoryId(repoId)
                 .label(label == null || label.isBlank() ? DEFAULT_LABEL : label.trim())
+                .retrievalMode(useHybrid ? "hybrid" : "vector")
                 .k(k)
                 .questionCount(summary.questionCount())
                 .hitAtK(summary.hitAtK())
@@ -183,8 +187,25 @@ public class EvaluationService {
         return new RetrievedChunk(path == null ? "" : String.valueOf(path), document.getText());
     }
 
-    private static List<String> topPaths(List<RetrievedChunk> chunks) {
-        return chunks.stream().map(RetrievedChunk::filePath).distinct().limit(TOP_PATHS_SHOWN).toList();
+    /** The first few distinct files in result order, each with the best vector similarity of its chunks. */
+    private record TopFiles(List<String> paths, List<Double> similarities) {
+    }
+
+    private static TopFiles topFiles(List<Document> documents) {
+        Map<String, Double> best = new LinkedHashMap<>();
+        for (Document document : documents) {
+            String path = toChunk(document).filePath();
+            if (!best.containsKey(path) && best.size() >= TOP_PATHS_SHOWN) {
+                continue;
+            }
+            Double score = document.getScore();
+            best.merge(path, score == null ? Double.NaN : score,
+                    (a, b) -> Double.isNaN(a) ? b : Double.isNaN(b) ? a : Math.max(a, b));
+        }
+        List<Double> similarities = best.values().stream()
+                .map(score -> Double.isNaN(score) ? null : Math.round(score * 1000) / 1000.0)
+                .toList();
+        return new TopFiles(List.copyOf(best.keySet()), similarities);
     }
 
     /** Trims values, drops blanks and duplicates. */
@@ -219,6 +240,7 @@ public class EvaluationService {
         return new EvalRunResponse(
                 run.getId(),
                 run.getLabel(),
+                run.getRetrievalMode(),
                 run.getK(),
                 run.getQuestionCount(),
                 run.getHitAtK(),

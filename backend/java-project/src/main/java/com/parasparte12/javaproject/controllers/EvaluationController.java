@@ -63,6 +63,7 @@ public class EvaluationController {
     public EvalRunResponse run(@PathVariable UUID repoId,
                                @Valid @RequestBody(required = false) EvalRunRequest request) {
         String label = request == null ? null : request.label();
-        return evaluationService.runEvaluation(currentUser.require().getId(), repoId, label);
+        Boolean hybrid = request == null ? null : request.hybrid();
+        return evaluationService.runEvaluation(currentUser.require().getId(), repoId, label, hybrid);
     }
 }
