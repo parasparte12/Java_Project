@@ -77,7 +77,10 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **One-click indexing** | Reads the repo, skips junk (`node_modules`, lock files, binaries), and splits code into searchable pieces. |
 | **Live progress** | Watch indexing progress in real time (files processed, chunks created). |
 | **Chat with your code** | Ask questions and get answers that stream in word by word. |
-| **Citations** | Every answer shows the source files as chips that open on GitHub. |
+| **Line-level citations** | Every answer shows the source file and line range (for example `services/UserService.java:12-48`) as chips that open on GitHub at those lines. |
+| **Re-index** | Rebuild the index of a ready repository with one click to pick up new code. |
+| **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
+| **Restart recovery** | If the backend stops during indexing, the repository is marked as interrupted on the next start so it can be retried. |
 | **Chat sessions** | Multiple conversations per repo, saved in the database. |
 | **Code blocks** | Rendered Markdown with copy and download buttons. |
 | **Light / dark theme** | Switch from the header. |
@@ -106,10 +109,12 @@ flowchart LR
 
 1. You click **Index**. The server replies immediately and keeps working in the background.
 2. It downloads the repo's files from GitHub, skipping `node_modules`, lock files, huge or binary files.
-3. Each file is cut into small **chunks**.
+3. Each file is cut into small **chunks** along line boundaries. Every chunk remembers its line range and starts with a header such as `// File: src/App.java (lines 10-40)`, so answers can cite exact lines.
 4. Each chunk is converted into a list of numbers (an **embedding**) that captures its *meaning*.
 5. Those numbers are stored in **pgvector**, a vector search extension for PostgreSQL.
 6. The dashboard polls the status and unlocks chat when it's **READY**.
+
+**Safe re-indexing.** Every indexing run gets its own id, and every chunk stores the id of the run that created it. Search only uses the chunks of the repository's active run. A new run becomes active only after it finished successfully, and only then are the old chunks deleted. If a run fails, its own chunks are removed and the previous index is left untouched. Indexing runs on a small background pool of two threads, and a double click on Index cannot start two runs.
 
 ### Step 2 — Chatting
 
@@ -276,6 +281,15 @@ npm run dev
 
 Open **http://localhost:5173**, sign in with GitHub, click **Index** on a repository, and start chatting.
 
+### 8. Run the tests
+
+```bash
+cd backend/java-project
+./mvnw test
+```
+
+The unit tests need no database and no Ollama. The full application test (`contextLoads`) starts the whole app, so it only runs when Postgres and Ollama are up, the variables from `.env` are set, and `DEVPILOT_IT=true` is set as well.
+
 ---
 
 ## Configuration
@@ -291,7 +305,8 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `spring.ai.vectorstore.pgvector.dimensions` | Vector size — **must match the embedding model** | `1024` |
 | `app.frontend-url` | Where to redirect after login | `http://localhost:5173` |
 | `app.indexing.max-file-bytes` | Skip files larger than this | `102400` |
-| `app.indexing.chunk-size` | Approximate characters per chunk | `800` |
+| `app.indexing.chunk-size` | Maximum characters per chunk | `800` |
+| `app.indexing.chunk-overlap` | Characters repeated between neighbouring chunks (capped at half the chunk size) | `100` |
 | `app.github.api-delay-ms` | Small pause between GitHub requests | `50` |
 
 > **Note:** If you change the embedding model, the vector dimension changes too, and you must **re-index** your repositories.
@@ -347,13 +362,14 @@ Local models run on your own hardware, so speed depends on your machine.
 | `expected 1536 dimensions, not 1024` | The vector table was created with the wrong size. Make sure `pgvector.dimensions=1024`. |
 | Red toast `... is not valid JSON` while chatting | Make sure the backend sends each token as JSON (`ChatStreamHandler.appendToken`). |
 | Chat stays on "thinking" for a long time | See [Performance tips](#performance-tips). |
+| Card says "Indexing was interrupted by a restart" | The backend stopped while indexing. Click **Retry** or **Re-index** to run it again. |
 | Blank frontend page | Open the browser console; check imports and that files containing JSX end in `.jsx`. |
 
 ---
 
 ## Roadmap
 
-- [ ] Line numbers in citations (jump to the exact lines)
+- [x] Line numbers in citations (jump to the exact lines)
 - [ ] Save partial answers when you press **Stop**
 - [ ] Re-index only changed files (incremental indexing)
 - [ ] Rename and delete chat sessions
