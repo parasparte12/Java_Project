@@ -100,6 +100,19 @@ export default function RepoCard({ repo }) {
 
         {isReady && <IndexUpdate repo={repo} />}
 
+        {isReady && repo.filesSkipped > 0 && (
+          <details className="repo-skipped">
+            <summary>
+              {repo.filesSkipped} {repo.filesSkipped === 1 ? "file" : "files"} skipped in the last run
+            </summary>
+            <ul>
+              {repo.skippedFiles.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
         {isFailed && repo.errorMessage && (
           <IndexErrorAlert message={repo.errorMessage} />
         )}

@@ -39,6 +39,8 @@
  * @property {number} filesTotal
  * @property {number} filesProcessed
  * @property {string | null} errorMessage
+ * @property {number} filesSkipped files the last successful run could not index
+ * @property {string[]} skippedFiles "path: reason" lines (at most 50)
  */
 
 /**
@@ -75,6 +77,7 @@
  * @property {string} content
  * @property {Citation[]} citations
  * @property {string} createdAt
+ * @property {boolean} stopped true when the answer was cut short with Stop
  */
 
 /**
@@ -193,6 +196,12 @@ export const api = {
     apiFetch(`/api/chat/sessions?repositoryId=${encodeURIComponent(repositoryId)}`),
   /** @returns {Promise<ChatMessage[]>} */
   getMessages: (sessionId) => apiFetch(`/api/chat/sessions/${sessionId}`),
+  /**
+   * Stops the answer being generated and saves the text so far.
+   * @returns {Promise<ChatMessage | undefined>} the saved partial answer, undefined when there was none
+   */
+  stopReply: (sessionId) =>
+    apiFetch(`/api/chat/sessions/${sessionId}/stop`, { method: "POST" }),
 
   /** @returns {Promise<EvalQuestion[]>} */
   listEvalQuestions: (repoId) => apiFetch(`/api/repos/${repoId}/eval/questions`),
