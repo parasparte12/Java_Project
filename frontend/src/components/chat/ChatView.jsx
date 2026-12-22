@@ -7,6 +7,7 @@ import ChatComposer from "./ChatComposer";
 import ChatMessages from "./ChatMessages";
 import ChatSidebar from "./ChatSidebar";
 import IndexingState from "./IndexingState";
+import IndexUpdate from "../dashboard/IndexUpdate";
 import {
   useChatMessages,
   useChatSessions,
@@ -107,9 +108,10 @@ export default function ChatView({ repoId }) {
           <>
             {reindexing && (
               <p className="chat-notice" role="status">
-                Re-indexing in progress. Answers use the previous index until it finishes.
+                Index update in progress. Answers use the previous index until it finishes.
               </p>
             )}
+            {indexStatus === "READY" && <IndexUpdate repo={liveRepo} variant="chat" />}
             <ChatMessages
               repo={repo}
               messages={messagesQuery.data ?? []}

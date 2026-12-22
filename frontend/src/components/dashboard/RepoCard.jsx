@@ -14,6 +14,7 @@ import { getRepoProgress, useStartIndexing } from "../../hooks/useRepos";
 import { cn } from "../../lib/utils";
 import Spinner from "../Spinner";
 import IndexErrorAlert from "./IndexErrorAlert";
+import IndexUpdate from "./IndexUpdate";
 import LanguageBadge from "./LanguageBadge";
 import IndexStatusBadge from "./RepoStatus";
 import "./dashboard.css";
@@ -97,6 +98,8 @@ export default function RepoCard({ repo }) {
           </div>
         )}
 
+        {isReady && <IndexUpdate repo={repo} />}
+
         {isFailed && repo.errorMessage && (
           <IndexErrorAlert message={repo.errorMessage} />
         )}
@@ -134,7 +137,7 @@ export default function RepoCard({ repo }) {
                 className="dash-btn dash-btn-sm"
                 disabled={indexMutation.isPending}
                 onClick={() => indexMutation.mutate(repo.id)}
-                title="Rebuild the index from the latest code"
+                title="Rebuild the whole index from the latest code"
               >
                 {indexMutation.isPending ? <Spinner /> : <RotateCcw size={14} />}
                 Re-index

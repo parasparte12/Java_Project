@@ -10,6 +10,18 @@
 /** @typedef {"PENDING" | "INDEXING" | "READY" | "FAILED"} IndexStatus */
 
 /**
+ * Whether the index still matches the default branch on GitHub.
+ * @typedef {Object} Freshness
+ * @property {string} repositoryId
+ * @property {"UP_TO_DATE" | "BEHIND" | "UNTRACKED" | "NOT_INDEXED" | "INDEXING" | "UNKNOWN"} status
+ * @property {string | null} indexedCommitSha
+ * @property {string | null} headCommitSha
+ * @property {number | null} changedFiles added + changed + removed files, when known
+ * @property {string} checkedAt
+ * @property {string | null} message
+ */
+
+/**
  * @typedef {Object} Repository
  * @property {string} id
  * @property {number} githubRepoId
@@ -163,6 +175,10 @@ export const api = {
   getRepo: (id) => apiFetch(`/api/repos/${id}`),
   /** @returns {Promise<Repository>} */
   startIndex: (id) => apiFetch(`/api/repos/${id}/index`, { method: "POST" }),
+  /** Incremental update: only new, changed and removed files. */
+  startSync: (id) => apiFetch(`/api/repos/${id}/sync`, { method: "POST" }),
+  /** @returns {Promise<Freshness>} */
+  getFreshness: (id) => apiFetch(`/api/repos/${id}/freshness`),
   /** @returns {Promise<IndexStatusResponse>} */
   indexStatus: (id) => apiFetch(`/api/repos/${id}/status`),
 

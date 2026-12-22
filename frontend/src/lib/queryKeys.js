@@ -8,6 +8,7 @@ export const queryKeys = {
     list: () => [...queryKeys.repos.all, "list"],
     detail: (id) => [...queryKeys.repos.all, "detail", id],
     status: (id) => [...queryKeys.repos.all, "status", id],
+    freshness: (id) => [...queryKeys.repos.all, "freshness", id],
   },
   chat: {
     all: ["chat"],
