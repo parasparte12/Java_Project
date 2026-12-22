@@ -159,25 +159,32 @@ Vector search finds code with a similar *meaning*, but it can miss exact names: 
 
 1. **Read the question.** Exact identifiers (`startIndexing`, `GithubApiClient`, `TOP_K_CHUNKS`, `app.rag.top-k`), file names (`pom.xml`) and meaningful words are extracted, and overview questions ("What is the purpose of this project?") are recognised.
 2. **Vector search** returns up to `app.rag.candidate-k` chunks whose similarity is at least `app.rag.similarity-threshold`. The question is prefixed with the short search instruction that the `mxbai-embed-large` model expects.
-3. **Keyword search** uses PostgreSQL full-text search (`simple` configuration, so code words are not changed) over the chunk text, backed by a GIN index that is created automatically at startup.
+3. **Keyword search** runs only when the question contains an exact name (an identifier or a file name). It uses PostgreSQL full-text search (`simple` configuration, so code words are not changed) over the chunk text, backed by a GIN index that is created automatically at startup. Plain words such as "routes" or "test" are left to vector search, because they appear in too many files.
 4. **Overview questions** also get the first chunks of the root README.
-5. **Reciprocal Rank Fusion** merges the lists: a chunk found by several searches scores higher than a chunk found by one.
-6. **Local re-rank** (no extra model call): boost when the file is named in the question, when a question word appears in the path, when the path fits the topic (for example `entity/` for "data model"), and README files for overview questions. Lock, minified and generated files are penalised.
-7. The best `app.rag.top-k` chunks are sent to the model. A chunk found only by keyword search is kept only if it contains an exact name from the question, so weak matches are not shown. If nothing is left, the model is told that no relevant code was found.
+5. **Reciprocal Rank Fusion** merges the lists. Only keyword results that really contain an exact name from the question take part, so a common word cannot lift an unrelated file. With `app.rag.rrf-k=10` the vector order still matters: rank 1 is clearly ahead of rank 5.
+6. **Local re-rank** (no extra model call):
+   - a strong boost when the file is named in the question (`CryptoConfig` finds `CryptoConfig.java`);
+   - a small boost when a question word matches a word of the file *name* (`IndexingService` for "indexing"). Folder names and generic words such as `api`, `app`, `main`, `src`, `service` or `test` do not count, and simple plural or `-ing` forms are matched;
+   - a small boost when the path fits the topic, for example `entity/` for "data model" or `controller` for "routes";
+   - README files for overview questions.
 
-Set `app.rag.hybrid-enabled=false` to go back to plain vector search of the top 8 chunks, for example to compare both in the evaluation page.
+   Name-word and topic boosts together are capped, so a path match can move a file up a few places but cannot beat a much better vector result. Lock, minified and generated files are penalised.
+7. The best `app.rag.top-k` chunks are sent to the model. If nothing is left, the model is told that no relevant code was found.
+
+Set `app.rag.hybrid-enabled=false` to go back to plain vector search of the top 8 chunks. To compare both without a restart, use the retrieval mode choice on the evaluation page.
 
 ### Measuring retrieval quality
 
 The answer can only be as good as the code chunks that retrieval finds. The **Evaluate** link on a repository card opens a page to measure this without calling the chat model:
 
 1. Add test questions, each with the file paths a good answer should be based on (for example `src/auth/LoginService.java`, or a folder such as `src/auth/`). **Add default questions** creates up to 8 common questions (purpose, entry point, build tool, authentication, configuration, tests, data model, API routes) with files picked from the index.
-2. Click **Run evaluation** with a label such as `baseline`. Every question goes through the same retrieval that chat uses.
+2. Choose the retrieval mode, **Hybrid search** or **Vector only (baseline)**, and click **Run evaluation** with a label such as `baseline`. Every question goes through the same retrieval that chat uses. Both modes run on the same questions, so the two runs can be compared side by side.
 3. Compare runs in the table:
    - **Hit@k**: share of questions where an expected file is among the top k chunks.
    - **MRR** (mean reciprocal rank): 1.000 when the first chunk is always from an expected file, 0.500 when it is usually the second.
    - **Avg chunks**: how many chunks were returned per question.
    - **Keyword recall**: share of the optional keywords found in the retrieved text.
+4. Click a run to see each question: the rank of the first correct file and the top files with the vector similarity of their best chunk.
 
 ---
 
@@ -345,7 +352,7 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `app.rag.top-k` | Maximum chunks sent to the model per question | `8` |
 | `app.rag.candidate-k` | Candidates each search returns before fusion | `24` |
 | `app.rag.similarity-threshold` | Minimum vector similarity (0 to 1) for a chunk to count as relevant | `0.45` |
-| `app.rag.rrf-k` | Reciprocal Rank Fusion constant; higher values flatten rank differences | `60` |
+| `app.rag.rrf-k` | Reciprocal Rank Fusion constant; higher values flatten rank differences | `10` |
 | `app.rag.history-messages` | Earlier chat messages sent with each question | `6` |
 | `app.rag.history-max-chars` | Maximum total characters of those messages | `4000` |
 | `app.rag.query-prefix` | Search instruction put before the question for the embedding model (hybrid only) | `Represent this sentence for searching relevant passages:` |
@@ -389,7 +396,7 @@ All endpoints need a logged-in session (cookie), except login.
 | DELETE | `/api/repos/{id}/eval/questions/{questionId}` | Delete a question |
 | POST | `/api/repos/{id}/eval/questions/seed` | Add the 8 default questions |
 | GET | `/api/repos/{id}/eval/runs` | Last 10 runs with per-question results |
-| POST | `/api/repos/{id}/eval/runs` | Run all questions through retrieval (`label` is optional) |
+| POST | `/api/repos/{id}/eval/runs` | Run all questions through retrieval (`label` and `hybrid` are optional; `hybrid` `true` or `false` overrides `app.rag.hybrid-enabled` for this run only) |
 
 ---
 
@@ -400,7 +407,7 @@ Local models run on your own hardware, so speed depends on your machine.
 - **Slow first answer?** The model is loading into memory. Keep it loaded: `setx OLLAMA_KEEP_ALIVE "60m"` (Windows), then restart Ollama.
 - **No GPU?** Use a smaller chat model, for example `qwen2.5-coder:3b`, and change `spring.ai.ollama.chat.model`.
 - **Want faster prompts?** Lower `app.rag.top-k` (fewer chunks sent to the model) or `app.rag.history-messages`.
-- **Tuning the similarity threshold?** Set `logging.level.com.parasparte12.javaproject.services.ai.retrieval=DEBUG` to log the similarity of every vector result, then compare runs on the evaluation page.
+- **Tuning the similarity threshold?** Set `logging.level.com.parasparte12.javaproject.services.ai.retrieval=DEBUG` to log the similarity of every vector result, or open a run on the evaluation page, which shows the similarity next to each top file. Pick a value just below the lowest similarity of the correct first files, then run the evaluation again and check that Hit@k did not drop.
 - Check whether Ollama uses your GPU with `ollama ps`.
 
 ---
