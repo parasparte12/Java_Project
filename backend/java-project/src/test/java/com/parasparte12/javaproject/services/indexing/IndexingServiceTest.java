@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -16,6 +18,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,9 +37,11 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.parasparte12.javaproject.entity.IndexStatus;
+import com.parasparte12.javaproject.entity.IndexedFile;
 import com.parasparte12.javaproject.entity.Repository;
 import com.parasparte12.javaproject.entity.User;
 import com.parasparte12.javaproject.exceptions.BadRequestException;
+import com.parasparte12.javaproject.repository.IndexedFileRepository;
 import com.parasparte12.javaproject.repository.RepositoryRepository;
 import com.parasparte12.javaproject.services.UserService;
 import com.parasparte12.javaproject.services.ai.RagSettings;
@@ -47,6 +53,7 @@ import com.parasparte12.javaproject.services.github.GithubApiClient;
 class IndexingServiceTest {
 
     private static final String OLD_RUN = "old-run";
+    private static final String HEAD = "sha-2";
 
     @Mock private RepositoryRepository repositoryRepository;
     @Mock private UserService userService;
@@ -54,6 +61,7 @@ class IndexingServiceTest {
     @Mock private GitHubRateLimiter rateLimiter;
     @Mock private VectorStore vectorStore;
     @Mock private VectorChunkStore vectorChunkStore;
+    @Mock private IndexedFileRepository indexedFileRepository;
 
     private final UUID repoId = UUID.randomUUID();
     private final UUID userId = UUID.randomUUID();
@@ -64,8 +72,9 @@ class IndexingServiceTest {
     void setUp() {
         CodeFileFilter fileFilter = new CodeFileFilter();
         CodeChunker chunker = new CodeChunker(800, 100, fileFilter);
+        IndexStateWriter writer = new IndexStateWriter(repositoryRepository, indexedFileRepository, vectorChunkStore);
         service = new IndexingService(repositoryRepository, userService, githubApiClient, fileFilter,
-                chunker, rateLimiter, vectorStore, vectorChunkStore);
+                chunker, rateLimiter, vectorStore, vectorChunkStore, indexedFileRepository, writer);
         ReflectionTestUtils.setField(service, "maxFileBytes", 102_400L);
 
         // A repository that already has a working index and is now being re-indexed.
@@ -86,18 +95,35 @@ class IndexingServiceTest {
         when(userService.decryptAccessToken(user)).thenReturn("token");
     }
 
+    private void givenHeadCommit() {
+        when(githubApiClient.getHeadCommitSha("token", "octo", "demo", "main")).thenReturn(HEAD);
+    }
+
     private void givenTreeWithTwoFiles() {
-        Map<String, Object> tree = Map.of("tree", List.of(
-                Map.of("type", "blob", "path", "src/App.java", "size", 100),
-                Map.of("type", "blob", "path", "README.md", "size", 50)));
-        when(githubApiClient.getRepoTree("token", "octo", "demo", "main")).thenReturn(tree);
+        givenTree(Map.of("src/App.java", "a1", "README.md", "r1"));
+    }
+
+    private void givenTree(Map<String, String> shaByPath) {
+        List<Map<String, Object>> entries = new ArrayList<>();
+        shaByPath.forEach((path, sha) -> entries.add(Map.of("type", "blob", "path", path, "size", 100, "sha", sha)));
+        when(githubApiClient.getRepoTree("token", "octo", "demo", HEAD)).thenReturn(Map.of("tree", entries));
+    }
+
+    /** The repository already has a tracked index: commit sha-1 and these files. */
+    private void givenTrackedIndex(Map<String, String> shaByPath) {
+        repo.setLastIndexedCommitSha("sha-1");
+        List<IndexedFile> rows = new ArrayList<>();
+        shaByPath.forEach((path, sha) -> rows.add(
+                IndexedFile.builder().repositoryId(repoId).path(path).blobSha(sha).chunkCount(1).build()));
+        when(indexedFileRepository.findByRepositoryId(repoId)).thenReturn(rows);
     }
 
     @Test
     void successfulRunActivatesNewRunAndOnlyThenDeletesOldChunks() {
         givenUserToken();
+        givenHeadCommit();
         givenTreeWithTwoFiles();
-        when(githubApiClient.getFileContent(eq("token"), eq("octo"), eq("demo"), anyString()))
+        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString()))
                 .thenReturn("line one\nline two\n");
 
         service.indexAsync(repoId, userId);
@@ -116,12 +142,29 @@ class IndexingServiceTest {
         order.verify(vectorChunkStore).deleteAllExcept(repoId, newRun);
         added.getValue().forEach(doc -> assertEquals(newRun, doc.getMetadata().get(RagSettings.METADATA_RUN_ID)));
         verify(vectorChunkStore, never()).deleteRun(any(), any());
+
+        // A full run also records the commit and the file list for later syncs.
+        assertEquals(HEAD, repo.getLastIndexedCommitSha());
+        verify(indexedFileRepository).deleteAllForRepository(repoId);
+        List<IndexedFile> rows = savedRows();
+        assertEquals(2, rows.size());
+        assertTrue(rows.stream().anyMatch(row -> row.getPath().equals("src/App.java") && row.getBlobSha().equals("a1")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<IndexedFile> savedRows() {
+        ArgumentCaptor<Iterable<IndexedFile>> saved = ArgumentCaptor.forClass(Iterable.class);
+        verify(indexedFileRepository).saveAll(saved.capture());
+        List<IndexedFile> rows = new ArrayList<>();
+        saved.getValue().forEach(rows::add);
+        return rows;
     }
 
     @Test
     void failedTreeFetchKeepsPreviousIndexAndReturnsToReady() {
         givenUserToken();
-        when(githubApiClient.getRepoTree("token", "octo", "demo", "main"))
+        givenHeadCommit();
+        when(githubApiClient.getRepoTree("token", "octo", "demo", HEAD))
                 .thenThrow(new IllegalStateException("GitHub is down"));
         when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(40);
 
@@ -134,13 +177,15 @@ class IndexingServiceTest {
         verify(vectorStore, never()).add(any());
         verify(vectorChunkStore, never()).deleteAllExcept(any(), any());
         verify(vectorChunkStore).deleteRun(eq(repoId), anyString());
+        verify(indexedFileRepository, never()).deleteAllForRepository(any());
     }
 
     @Test
     void runWhereEveryFileFailsDoesNotReplaceTheOldIndex() {
         givenUserToken();
+        givenHeadCommit();
         givenTreeWithTwoFiles();
-        when(githubApiClient.getFileContent(eq("token"), eq("octo"), eq("demo"), anyString()))
+        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString()))
                 .thenThrow(new IllegalStateException("rate limited"));
         when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(40);
 
@@ -157,7 +202,7 @@ class IndexingServiceTest {
         repo.setActiveIndexRunId(null);
         repo.setIndexedAt(null);
         givenUserToken();
-        when(githubApiClient.getRepoTree("token", "octo", "demo", "main"))
+        when(githubApiClient.getHeadCommitSha("token", "octo", "demo", "main"))
                 .thenThrow(new IllegalStateException("Not Found"));
         when(vectorChunkStore.countRun(repoId, null)).thenReturn(0);
 
@@ -212,5 +257,101 @@ class IndexingServiceTest {
         Repository result = service.startIndexing(repoId, userId);
 
         assertNull(result.getIndexedAt());
+    }
+
+    @Test
+    void firstSyncWithoutFileListIsAFullReindexThatFillsIt() {
+        when(indexedFileRepository.findByRepositoryId(repoId)).thenReturn(List.of());
+        givenUserToken();
+        givenHeadCommit();
+        givenTreeWithTwoFiles();
+        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
+
+        service.syncAsync(repoId, userId);
+
+        assertNotEquals(OLD_RUN, repo.getActiveIndexRunId());
+        assertEquals(HEAD, repo.getLastIndexedCommitSha());
+        assertEquals(2, savedRows().size());
+        verify(vectorChunkStore).deleteAllExcept(repoId, repo.getActiveIndexRunId());
+        verify(vectorChunkStore, never()).moveRun(any(), any(), any());
+    }
+
+    @Test
+    void syncAtTheSameCommitReturnsWithoutReadingTheTree() {
+        givenTrackedIndex(Map.of("src/App.java", "a1"));
+        givenUserToken();
+        when(githubApiClient.getHeadCommitSha("token", "octo", "demo", "main")).thenReturn("sha-1");
+        when(indexedFileRepository.countByRepositoryId(repoId)).thenReturn(1L);
+
+        service.syncAsync(repoId, userId);
+
+        assertEquals(IndexStatus.READY, repo.getIndexStatus());
+        assertEquals(OLD_RUN, repo.getActiveIndexRunId());
+        assertEquals(1, repo.getFilesTotal());
+        verify(githubApiClient, never()).getRepoTree(any(), any(), any(), any());
+        verify(vectorStore, never()).add(any());
+    }
+
+    @Test
+    void syncEmbedsOnlyAddedAndChangedFilesAndSwapsChunksAfterStoringThem() {
+        givenTrackedIndex(Map.of("src/App.java", "a1", "README.md", "r1", "src/Old.java", "o1"));
+        givenUserToken();
+        givenHeadCommit();
+        givenTree(Map.of("src/App.java", "a2", "README.md", "r1", "src/New.java", "n1"));
+        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
+        when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(41);
+
+        service.syncAsync(repoId, userId);
+
+        // Only the changed and the new file are read; the unchanged README is skipped.
+        verify(githubApiClient).getBlobContent("token", "octo", "demo", "a2");
+        verify(githubApiClient).getBlobContent("token", "octo", "demo", "n1");
+        verify(githubApiClient, never()).getBlobContent("token", "octo", "demo", "r1");
+
+        // New chunks are stored first (under the sync run), then old chunks go and the new ones become live.
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Document>> added = ArgumentCaptor.forClass(List.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<String>> replaced = ArgumentCaptor.forClass(Collection.class);
+        ArgumentCaptor<String> syncRun = ArgumentCaptor.forClass(String.class);
+        InOrder order = inOrder(vectorStore, vectorChunkStore);
+        order.verify(vectorStore).add(added.capture());
+        order.verify(vectorChunkStore).deleteFilesInRun(eq(repoId), eq(OLD_RUN), replaced.capture());
+        order.verify(vectorChunkStore).moveRun(eq(repoId), syncRun.capture(), eq(OLD_RUN));
+
+        assertEquals(2, added.getValue().size());
+        added.getValue().forEach(doc -> assertEquals(syncRun.getValue(), doc.getMetadata().get(RagSettings.METADATA_RUN_ID)));
+        assertEquals(List.of("src/App.java", "src/New.java", "src/Old.java"), List.copyOf(replaced.getValue()));
+
+        assertEquals(OLD_RUN, repo.getActiveIndexRunId());
+        assertEquals(HEAD, repo.getLastIndexedCommitSha());
+        assertEquals(IndexStatus.READY, repo.getIndexStatus());
+        assertEquals(41, repo.getChunkCount());
+        assertEquals(3, repo.getFilesTotal());
+        verify(indexedFileRepository).deleteAll(argThat(
+                (List<IndexedFile> gone) -> gone.size() == 1 && gone.get(0).getPath().equals("src/Old.java")));
+        verify(vectorChunkStore, never()).deleteAllExcept(any(), any());
+    }
+
+    @Test
+    void failedSyncDeletesOnlyItsOwnChunksAndKeepsTheOldIndex() {
+        givenTrackedIndex(Map.of("src/App.java", "a1"));
+        givenUserToken();
+        givenHeadCommit();
+        givenTree(Map.of("src/App.java", "a2"));
+        when(githubApiClient.getBlobContent(eq("token"), eq("octo"), eq("demo"), anyString())).thenReturn("code\n");
+        doThrow(new IllegalStateException("Ollama is down")).when(vectorStore).add(any());
+        when(vectorChunkStore.countRun(repoId, OLD_RUN)).thenReturn(40);
+
+        service.syncAsync(repoId, userId);
+
+        assertEquals(IndexStatus.READY, repo.getIndexStatus());
+        assertEquals(OLD_RUN, repo.getActiveIndexRunId());
+        assertEquals("sha-1", repo.getLastIndexedCommitSha());
+        assertEquals("Ollama is down", repo.getErrorMessage());
+        verify(vectorChunkStore).deleteRun(eq(repoId), argThat(run -> !OLD_RUN.equals(run)));
+        verify(vectorChunkStore, never()).deleteFilesInRun(any(), any(), any());
+        verify(vectorChunkStore, never()).moveRun(any(), any(), any());
+        verify(indexedFileRepository, never()).saveAll(any());
     }
 }

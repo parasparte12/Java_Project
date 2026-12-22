@@ -1,5 +1,6 @@
 package com.parasparte12.javaproject.services.indexing;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -59,6 +60,36 @@ public class VectorChunkStore {
         return jdbcTemplate.update(
                 "DELETE FROM " + table + " WHERE " + REPO + " = ? AND " + RUN + " IS NOT NULL AND " + RUN + " <> ?",
                 repoId.toString(), activeRunId == null ? "" : activeRunId);
+    }
+
+    /** Deletes the chunks of the given files in one run (used by a sync for changed and removed files). */
+    public int deleteFilesInRun(UUID repoId, String runId, Collection<String> filePaths) {
+        if (filePaths.isEmpty()) {
+            return 0;
+        }
+        List<Object[]> args = filePaths.stream()
+                .map(path -> new Object[] { repoId.toString(), runId, path })
+                .toList();
+        int[] counts = jdbcTemplate.batchUpdate(
+                "DELETE FROM " + table + " WHERE " + REPO + " = ? AND " + RUN + " = ? AND metadata->>'filePath' = ?",
+                args);
+        int total = 0;
+        for (int count : counts) {
+            total += Math.max(count, 0);
+        }
+        return total;
+    }
+
+    /**
+     * Moves all chunks of one run to another run id. A sync writes its chunks under its own run id,
+     * so they stay invisible until this call makes them part of the live run.
+     * The metadata column is {@code json}, so the value is changed through {@code jsonb} and cast back.
+     */
+    public int moveRun(UUID repoId, String fromRunId, String toRunId) {
+        return jdbcTemplate.update(
+                "UPDATE " + table + " SET metadata = jsonb_set(metadata::jsonb, '{" + RagSettings.METADATA_RUN_ID
+                        + "}', to_jsonb(?::text))::json WHERE " + REPO + " = ? AND " + RUN + " = ?",
+                toRunId, repoId.toString(), fromRunId);
     }
 
     /** Distinct file paths in one run (a null run id means the old untagged chunks), sorted. */

@@ -54,20 +54,46 @@ public class GithubApiClient {
         return all;
     }
 
-    public Map<String, Object> getRepoTree(String accessToken, String owner, String repo, String branch) {
+    /** All files of the repository at {@code ref} (a branch name or a commit SHA), with their blob SHAs. */
+    public Map<String, Object> getRepoTree(String accessToken, String owner, String repo, String ref) {
         return client(accessToken)
                 .get()
-                .uri("/repos/{owner}/{repo}/git/trees/{branch}?recursive=1", owner, repo, branch)
+                .uri("/repos/{owner}/{repo}/git/trees/{ref}?recursive=1", owner, repo, ref)
                 .retrieve()
                 .body(MAP);
     }
 
-    public String getFileContent(String accessToken, String owner, String repo, String path) {
+    /**
+     * Latest commit SHA of a branch. Asks GitHub for the SHA only (a few bytes), so it is cheap enough
+     * to call when checking whether an index is still up to date.
+     */
+    public String getHeadCommitSha(String accessToken, String owner, String repo, String branch) {
+        String sha = client(accessToken)
+                .get()
+                .uri("/repos/{owner}/{repo}/commits/{ref}", owner, repo, branch)
+                .header(HttpHeaders.ACCEPT, "application/vnd.github.sha")
+                .retrieve()
+                .body(String.class);
+        if (sha == null || sha.isBlank()) {
+            throw new IllegalStateException("GitHub returned no commit for branch " + branch);
+        }
+        return sha.trim();
+    }
+
+    /**
+     * Content of one file version by its blob SHA (from the tree). Unlike reading by path, this always
+     * returns exactly the version the SHA describes, even if the branch moved on in the meantime.
+     */
+    public String getBlobContent(String accessToken, String owner, String repo, String blobSha) {
         Map<String, Object> body = client(accessToken)
                 .get()
-                .uri("/repos/{owner}/{repo}/contents/{path}", owner, repo, path)
+                .uri("/repos/{owner}/{repo}/git/blobs/{sha}", owner, repo, blobSha)
                 .retrieve()
                 .body(MAP);
+        return decodeContent(body);
+    }
+
+    private static String decodeContent(Map<String, Object> body) {
         if (body == null) {
             return null;
         }

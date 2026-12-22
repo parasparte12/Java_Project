@@ -2,9 +2,11 @@ package com.parasparte12.javaproject.services.indexing;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -13,13 +15,16 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.parasparte12.javaproject.entity.IndexStatus;
+import com.parasparte12.javaproject.entity.IndexedFile;
 import com.parasparte12.javaproject.entity.Repository;
 import com.parasparte12.javaproject.exceptions.BadRequestException;
 import com.parasparte12.javaproject.exceptions.NotFoundException;
+import com.parasparte12.javaproject.repository.IndexedFileRepository;
 import com.parasparte12.javaproject.repository.RepositoryRepository;
 import com.parasparte12.javaproject.services.UserService;
 import com.parasparte12.javaproject.services.github.GitHubRateLimiter;
 import com.parasparte12.javaproject.services.github.GithubApiClient;
+import com.parasparte12.javaproject.services.indexing.IndexStateWriter.FileRecord;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +35,11 @@ import lombok.extern.slf4j.Slf4j;
  * <p>Safe re-index: every run tags its chunks with a new run id. The repository only switches to the
  * new run after it finished successfully, and only then are the old chunks deleted. A failed run deletes
  * its own chunks and leaves the previous index untouched, so chat keeps working.
+ *
+ * <p>Incremental sync: the index remembers the commit and each file's blob SHA ({@code indexed_files}).
+ * A sync compares them with one GitHub tree call and embeds only added and changed files. Its chunks get
+ * their own run id and are moved into the live run in one transaction at the end, so a failed sync also
+ * leaves the previous index untouched. Without a stored file list, a sync does a full re-index.
  */
 @Service
 @RequiredArgsConstructor
@@ -50,6 +60,8 @@ public class IndexingService {
     private final GitHubRateLimiter rateLimiter;
     private final VectorStore vectorStore;
     private final VectorChunkStore vectorChunkStore;
+    private final IndexedFileRepository indexedFileRepository;
+    private final IndexStateWriter indexStateWriter;
 
     @Value("${app.indexing.max-file-bytes:102400}")
     private long maxFileBytes;
@@ -75,12 +87,22 @@ public class IndexingService {
         return repo;
     }
 
-    /** Runs on the "indexingExecutor" thread pool (see AsyncConfig), so the HTTP call returns immediately. */
+    /** Full rebuild. Runs on the "indexingExecutor" thread pool (see AsyncConfig), so the HTTP call returns immediately. */
     @Async("indexingExecutor")
     public void indexAsync(UUID repoId, UUID userId) {
+        runSafely(repoId, runId -> doIndex(repoId, userId, runId));
+    }
+
+    /** Incremental update: only added, changed and removed files. Same thread pool and safety rules as a full run. */
+    @Async("indexingExecutor")
+    public void syncAsync(UUID repoId, UUID userId) {
+        runSafely(repoId, runId -> doSync(repoId, userId, runId));
+    }
+
+    private void runSafely(UUID repoId, Consumer<String> job) {
         String runId = UUID.randomUUID().toString();
         try {
-            doIndex(repoId, userId, runId);
+            job.accept(runId);
         } catch (Exception ex) {
             log.error("Indexing run {} failed for repo {}", runId, repoId, ex);
             finishFailedRun(repoId, runId, ex.getMessage());
@@ -138,34 +160,115 @@ public class IndexingService {
                 .orElseThrow(() -> new NotFoundException("Repository not found"));
         String token = userService.decryptAccessToken(userService.requiredUser(userId));
 
-        Map<String, Object> tree = githubApiClient.getRepoTree(
+        String commitSha = githubApiClient.getHeadCommitSha(
                 token, repo.getOwner(), repo.getName(), repo.getDefaultBranch());
-        List<String> filePaths = listIndexableFiles(tree);
+        Map<String, String> files = loadTree(token, repo, commitSha).blobShas();
 
-        updateProgress(repoId, filePaths.size(), 0, 0);
+        EmbedResult result = embedFiles(repo, token, runId, files);
+        if (!files.isEmpty() && result.totalChunks() == 0) {
+            // Every file failed (for example a GitHub rate limit): do not replace a working index with nothing.
+            throw new IllegalStateException("No code chunks could be created from " + files.size() + " files");
+        }
+
+        indexStateWriter.activateFullRun(repoId, runId, commitSha,
+                files.size(), result.processed(), result.totalChunks(), result.embedded());
+        deleteOldChunks(repoId, runId);
+        log.info("Indexed {} files ({} chunks) for {}", result.processed(), result.totalChunks(), repo.getFullName());
+    }
+
+    private void doSync(UUID repoId, UUID userId, String runId) {
+        Repository repo = repositoryRepository.findById(repoId)
+                .orElseThrow(() -> new NotFoundException("Repository not found"));
+        List<IndexedFile> indexedRows = indexedFileRepository.findByRepositoryId(repoId);
+
+        if (repo.getIndexedAt() == null || repo.getActiveIndexRunId() == null
+                || repo.getLastIndexedCommitSha() == null || indexedRows.isEmpty()) {
+            // Indexed before change tracking existed (or never indexed): build everything once to fill the file list.
+            log.info("No stored file list for {}, so this sync is a full re-index", repo.getFullName());
+            doIndex(repoId, userId, runId);
+            return;
+        }
+
+        String token = userService.decryptAccessToken(userService.requiredUser(userId));
+        String commitSha = githubApiClient.getHeadCommitSha(
+                token, repo.getOwner(), repo.getName(), repo.getDefaultBranch());
+        if (commitSha.equals(repo.getLastIndexedCommitSha())) {
+            indexStateWriter.markUpToDate(repoId);
+            log.info("Sync of {}: already at commit {}", repo.getFullName(), commitSha);
+            return;
+        }
+
+        RepoTreeFiles tree = loadTree(token, repo, commitSha);
+        Map<String, String> indexedShas = new LinkedHashMap<>();
+        indexedRows.forEach(row -> indexedShas.put(row.getPath(), row.getBlobSha()));
+        IndexDiff diff = IndexDiff.between(tree.blobShas(), indexedShas);
+
+        List<String> removed = diff.removed();
+        if (tree.truncated() && !removed.isEmpty()) {
+            // A cut-off tree does not list every file, so "missing" does not mean "deleted".
+            log.warn("GitHub tree of {} is truncated; keeping {} files that were not listed", repo.getFullName(),
+                    removed.size());
+            removed = List.of();
+        }
+
+        Map<String, String> toEmbed = new LinkedHashMap<>();
+        diff.filesToEmbed().forEach(path -> toEmbed.put(path, tree.blobShas().get(path)));
+        EmbedResult result = embedFiles(repo, token, runId, toEmbed);
+        if (!toEmbed.isEmpty() && result.embedded().isEmpty()) {
+            throw new IllegalStateException("None of the " + toEmbed.size() + " changed files could be read");
+        }
+
+        indexStateWriter.activateSync(repoId, runId, commitSha, result.embedded(), removed);
+        log.info("Synced {} to {}: {} added, {} changed, {} removed, {} unchanged, {} could not be read",
+                repo.getFullName(), commitSha, diff.added().size(), diff.changed().size(), removed.size(),
+                diff.unchanged().size(), toEmbed.size() - result.embedded().size());
+    }
+
+    private RepoTreeFiles loadTree(String token, Repository repo, String commitSha) {
+        Map<String, Object> tree = githubApiClient.getRepoTree(token, repo.getOwner(), repo.getName(), commitSha);
+        return RepoTreeFiles.from(tree, fileFilter, maxFileBytes);
+    }
+
+    /** What one run embedded: the files that worked (with their SHA and chunk count) and the totals. */
+    private record EmbedResult(Map<String, FileRecord> embedded, int processed, int totalChunks) {
+    }
+
+    /**
+     * Reads and embeds the given files under {@code runId}. A file that cannot be read is skipped and
+     * left out of the result. A failure of the vector store itself (for example Ollama is down) stops the run.
+     */
+    private EmbedResult embedFiles(Repository repo, String token, String runId, Map<String, String> files) {
+        UUID repoId = repo.getId();
+        updateProgress(repoId, files.size(), 0, 0);
 
         List<Document> batch = new ArrayList<>();
+        Map<String, FileRecord> embedded = new LinkedHashMap<>();
         int processed = 0;
         int totalChunks = 0;
 
-        for (String path : filePaths) {
+        for (Map.Entry<String, String> file : files.entrySet()) {
+            String path = file.getKey();
+            List<Document> chunks = null;
             try {
-                String content = githubApiClient.getFileContent(
-                        token, repo.getOwner(), repo.getName(), path);
-                List<Document> chunks = codeChunker.chunkFile(repoId.toString(), runId, path, content);
-                batch.addAll(chunks);
-                totalChunks += chunks.size();
-                if (batch.size() >= VECTOR_BATCH_SIZE) {
-                    vectorStore.add(batch);
-                    batch.clear();
-                }
+                String content = githubApiClient.getBlobContent(token, repo.getOwner(), repo.getName(), file.getValue());
+                chunks = codeChunker.chunkFile(repoId.toString(), runId, path, content);
             } catch (Exception ex) {
                 log.warn("Skipping file {} in {}: {}", path, repo.getFullName(), ex.getMessage());
             }
 
+            if (chunks != null) {
+                batch.addAll(chunks);
+                totalChunks += chunks.size();
+                embedded.put(path, new FileRecord(file.getValue(), chunks.size()));
+                if (batch.size() >= VECTOR_BATCH_SIZE) {
+                    vectorStore.add(batch);
+                    batch.clear();
+                }
+            }
+
             processed++;
-            if (processed % PROGRESS_EVERY_N_FILES == 0 || processed == filePaths.size()) {
-                updateProgress(repoId, filePaths.size(), processed, totalChunks);
+            if (processed % PROGRESS_EVERY_N_FILES == 0 || processed == files.size()) {
+                updateProgress(repoId, files.size(), processed, totalChunks);
             }
             rateLimiter.pause();
         }
@@ -173,54 +276,17 @@ public class IndexingService {
         if (!batch.isEmpty()) {
             vectorStore.add(batch);
         }
-
-        if (!filePaths.isEmpty() && totalChunks == 0) {
-            // Every file failed (for example a GitHub rate limit): do not replace a working index with nothing.
-            throw new IllegalStateException("No code chunks could be created from " + filePaths.size() + " files");
-        }
-
-        activateRun(repoId, runId, filePaths.size(), processed, totalChunks);
-        log.info("Indexed {} files ({} chunks) for {}", processed, totalChunks, repo.getFullName());
+        return new EmbedResult(embedded, processed, totalChunks);
     }
 
-    /** Switches the repository to the new run first, then removes the old chunks. */
-    private void activateRun(UUID repoId, String runId, int totalFiles, int processedFiles, int totalChunks) {
-        repositoryRepository.findById(repoId).ifPresent(repo -> {
-            repo.setIndexStatus(IndexStatus.READY);
-            repo.setActiveIndexRunId(runId);
-            repo.setFilesTotal(totalFiles);
-            repo.setFilesProcessed(processedFiles);
-            repo.setChunkCount(totalChunks);
-            repo.setIndexedAt(Instant.now());
-            repo.setErrorMessage(null);
-            repo.setUpdatedAt(Instant.now());
-            repositoryRepository.save(repo);
-        });
-
+    /** After a full run is live, removes the chunks of older runs. */
+    private void deleteOldChunks(UUID repoId, String runId) {
         try {
             vectorChunkStore.deleteAllExcept(repoId, runId);
         } catch (Exception ex) {
             // Not fatal: search only looks at the active run, so leftover old chunks are invisible.
             log.warn("Could not delete old chunks for repo {}: {}", repoId, ex.getMessage());
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<String> listIndexableFiles(Map<String, Object> tree) {
-        if (tree == null || tree.get("tree") == null) {
-            return List.of();
-        }
-
-        List<Map<String, Object>> entries = (List<Map<String, Object>>) tree.get("tree");
-        return entries.stream()
-                .filter(entry -> "blob".equals(String.valueOf(entry.get("type"))))
-                .filter(entry -> {
-                    String path = String.valueOf(entry.get("path"));
-                    long size = entry.get("size") instanceof Number n ? n.longValue() : 0L;
-                    return fileFilter.isEligible(path, size, maxFileBytes);
-                })
-                .map(entry -> String.valueOf(entry.get("path")))
-                .toList();
     }
 
     private void updateProgress(UUID repoId, int total, int processed, int chunks) {
