@@ -5,6 +5,7 @@
 **Connect your GitHub, index any repository, and chat with your code.**
 Answers are grounded in your actual files and come with clickable citations — and everything runs on **local, free AI models** (Ollama). No paid API keys.
 
+[![CI](https://github.com/parasparte12/Java_Project/actions/workflows/ci.yml/badge.svg)](https://github.com/parasparte12/Java_Project/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk&logoColor=white)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1-6DB33F?logo=springboot&logoColor=white)
 ![Spring AI](https://img.shields.io/badge/Spring_AI-2.0-6DB33F?logo=spring&logoColor=white)
@@ -21,6 +22,7 @@ Answers are grounded in your actual files and come with clickable citations — 
 ## Table of Contents
 
 - [What is DevPilot?](#what-is-devpilot)
+- [Quick start](#quick-start)
 - [Screenshots](#screenshots)
 - [Features](#features)
 - [How it works (in simple words)](#how-it-works-in-simple-words)
@@ -32,6 +34,7 @@ Answers are grounded in your actual files and come with clickable citations — 
 - [Performance tips](#performance-tips)
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
+- [Future work](#future-work)
 
 ---
 
@@ -42,6 +45,32 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 **DevPilot** lets you ask those questions in plain English. You sign in with GitHub, pick a repository, and DevPilot reads it for you. Then you chat with it, and every answer points back to the exact files it used.
 
 > Think of it as **ChatGPT that has read your code** — but running on your own machine.
+
+---
+
+## Quick start
+
+For Windows PowerShell, with Java 21, Node.js, Docker Desktop and Ollama installed. The full walkthrough is in [Getting started](#getting-started).
+
+```powershell
+# 1. Clone the project
+git clone https://github.com/parasparte12/Java_Project.git; cd Java_Project
+
+# 2. Create your .env, then fill in the values (see "3. Add your secrets" below)
+Copy-Item .env.example .env
+
+# 3. Start PostgreSQL 16 with pgvector on port 5433
+docker compose up -d postgres
+
+# 4. Download the chat model and the embedding model
+ollama pull qwen2.5:7b; ollama pull mxbai-embed-large
+
+# 5. Run the backend (port 8080) and, in a second terminal, the frontend (port 5173)
+cd backend/java-project; .\mvnw.cmd spring-boot:run
+cd frontend; npm install; npm run dev
+```
+
+The backend needs the variables from `.env` in its environment. Load them first as shown in [3. Add your secrets](#3-add-your-secrets). Then open **http://localhost:5173** and sign in with GitHub.
 
 ---
 
@@ -263,6 +292,7 @@ The answer can only be as good as the code chunks that retrieval finds. The **Ev
 
 ```text
 Java_Project/
+├── .github/workflows/ci.yml      # CI: backend tests, frontend lint and build
 ├── docker-compose.yml            # PostgreSQL + pgvector
 ├── docs/screenshots/             # Images used in this README
 ├── backend/java-project/
@@ -547,7 +577,15 @@ Local models run on your own hardware, so speed depends on your machine.
 - [ ] Rename and delete chat sessions
 - [ ] Syntax highlighting in code blocks
 - [ ] Deployment guide (Docker for the whole stack)
-- [ ] Automated tests
+- [x] Automated tests in CI (GitHub Actions runs the backend tests and the frontend lint and build)
+
+---
+
+## Future work
+
+- **Deployment to AWS.** Run the backend and Postgres with pgvector in containers (for example ECS, or EC2 with Docker Compose), and serve the built frontend from S3 behind CloudFront. Ollama needs a GPU instance for usable speed, so this is mostly a question of cost.
+- **Re-index on push.** A GitHub webhook could start the existing incremental re-index when new commits arrive, so the index and the repository overview never fall behind.
+- **Smarter chunking.** Split Java and JavaScript files by class and function instead of by line count, so that each search hit holds one complete piece of code.
 
 ---
 
