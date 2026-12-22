@@ -86,7 +86,8 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **Hybrid search** | Combines meaning-based vector search with exact keyword search, merges both with Reciprocal Rank Fusion and re-ranks by file path. Exact class and file names rank first, and overview questions find the README. |
 | **Honest answers** | When no code is relevant enough, the assistant says so instead of guessing, and shows no citations. |
 | **Conversation memory** | The last few messages are sent with each question, and short follow-ups such as "where is it stored?" are searched together with the previous question. |
-| **Chat sessions** | Multiple conversations per repo, saved in the database. |
+| **Chat sessions** | Multiple conversations per repo, saved in the database. Creating a chat reuses the newest chat if nothing was asked in it yet, so no empty duplicates pile up. |
+| **Stop** | Stops the answer immediately: the request to the model is cancelled, and the text written so far is saved and shown with a "Stopped" label. The same happens when the browser tab is closed mid-answer. |
 | **Code blocks** | Rendered Markdown with copy and download buttons. |
 | **Light / dark theme** | Switch from the header. |
 | **100% local AI** | Uses [Ollama](https://ollama.com) — free, private, no API key. |
@@ -113,7 +114,7 @@ flowchart LR
 ```
 
 1. You click **Index**. The server replies immediately and keeps working in the background.
-2. It reads the file list of the latest commit from GitHub and downloads the files, skipping `node_modules`, lock files, huge or binary files.
+2. It reads the file list of the latest commit from GitHub and downloads the files, skipping `node_modules`, lock files, huge or binary files. Files with null bytes near the start are treated as binary and skipped; UTF-16 text (for example files written by PowerShell's `>`) is decoded properly, and any remaining null characters are removed, because PostgreSQL text cannot store them.
 3. Each file is cut into small **chunks** along line boundaries. Every chunk remembers its line range and starts with a header such as `// File: src/App.java (lines 10-40)`, so answers can cite exact lines.
 4. Each chunk is converted into a list of numbers (an **embedding**) that captures its *meaning*.
 5. Those numbers are stored in **pgvector**, a vector search extension for PostgreSQL.
@@ -134,6 +135,8 @@ Every index remembers the commit it was built from and, for each file, the Git *
 - If there is no new commit, the update finishes at once without reading the tree.
 - A repository indexed before change tracking has no file list yet, so its first update is a full re-index that fills it in. **Re-index** always rebuilds everything and also refreshes the file list.
 - A file that cannot be downloaded is skipped and picked up by the next update after a new commit.
+
+**One bad file cannot break a run.** Chunks are stored in batches. If a batch is rejected, its chunks are stored one by one, and only the file whose chunk still fails is skipped (a file is always indexed completely or not at all). The run still fails, and the previous index stays in use, when the store itself is not working: Ollama or PostgreSQL cannot be reached, the embedding model is missing, or chunks of several different files all fail. Every skipped file is logged with its reason, and the repository card shows "N files skipped in the last run" with the paths and reasons.
 
 ### Step 2 — Chatting
 
@@ -432,7 +435,7 @@ All endpoints need a logged-in session (cookie), except login.
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/api/auth/login-url` | GitHub login URL |
-| GET | `/api/auth/me` | Current user |
+| GET | `/api/auth/me` | Current user (401 when the signed-in user no longer exists, so the app returns to the login page) |
 | POST | `/api/auth/logout` | Log out |
 
 **Repositories**
@@ -448,10 +451,11 @@ All endpoints need a logged-in session (cookie), except login.
 **Chat**
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/api/chat/sessions` | Create a chat for a repo |
+| POST | `/api/chat/sessions` | Create a chat for a repo (returns the newest chat instead if it has no messages yet) |
 | GET | `/api/chat/sessions?repositoryId=` | List chats of a repo |
 | GET | `/api/chat/sessions/{id}` | Message history |
 | POST | `/api/chat/sessions/{id}/messages` | Ask a question (SSE stream) |
+| POST | `/api/chat/sessions/{id}/stop` | Stop the running answer: 200 with the saved partial answer (`stopped: true`), or 204 when there was nothing to save |
 
 **Evaluation**
 | Method | Endpoint | Description |
@@ -486,6 +490,7 @@ Local models run on your own hardware, so speed depends on your machine.
 | `expected 1536 dimensions, not 1024` | The vector table was created with the wrong size. Make sure `pgvector.dimensions=1024`. |
 | Red toast `... is not valid JSON` while chatting | Make sure the backend sends each token as JSON (`ChatStreamHandler.appendToken`). |
 | Chat stays on "thinking" for a long time | See [Performance tips](#performance-tips). |
+| Card shows "N files skipped in the last run" | Open the list to see each file and the reason, for example "looks binary" or the PostgreSQL error. The rest of the repository is indexed normally. |
 | Card says "Indexing was interrupted by a restart" | The backend stopped while indexing. Click **Retry** or **Re-index** to run it again. |
 | Blank frontend page | Open the browser console; check imports and that files containing JSX end in `.jsx`. |
 
@@ -494,7 +499,7 @@ Local models run on your own hardware, so speed depends on your machine.
 ## Roadmap
 
 - [x] Line numbers in citations (jump to the exact lines)
-- [ ] Save partial answers when you press **Stop**
+- [x] Save partial answers when you press **Stop**
 - [x] Re-index only changed files (incremental indexing)
 - [ ] Rename and delete chat sessions
 - [ ] Syntax highlighting in code blocks
