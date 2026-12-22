@@ -82,6 +82,9 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
 | **Retrieval evaluation** | Store test questions per repository with the files they should find, run them through retrieval and compare runs (hit@k, MRR, average chunks, keyword recall). A button adds 8 default questions. |
 | **Restart recovery** | If the backend stops during indexing, the repository is marked as interrupted on the next start so it can be retried. |
+| **Hybrid search** | Combines meaning-based vector search with exact keyword search, merges both with Reciprocal Rank Fusion and re-ranks by file path. Exact class and file names rank first, and overview questions find the README. |
+| **Honest answers** | When no code is relevant enough, the assistant says so instead of guessing, and shows no citations. |
+| **Conversation memory** | The last few messages are sent with each question, and short follow-ups such as "where is it stored?" are searched together with the previous question. |
 | **Chat sessions** | Multiple conversations per repo, saved in the database. |
 | **Code blocks** | Rendered Markdown with copy and download buttons. |
 | **Light / dark theme** | Switch from the header. |
@@ -131,9 +134,10 @@ sequenceDiagram
     FE->>BE: POST /api/chat/sessions/id/messages
     BE->>BE: Check session and that repo is READY
     BE->>BE: Save the question
-    BE->>DB: Find the 8 most similar code chunks
+    BE->>DB: Hybrid search - vector and keyword search
     DB-->>BE: Chunks plus file paths
-    BE->>AI: System rules + code context + question
+    BE->>BE: Fuse, re-rank, keep the best 8
+    BE->>AI: System rules + recent messages + code context + question
     AI-->>BE: Answer, token by token
     BE-->>FE: Server-Sent Events stream
     FE-->>U: Answer types out live with citations
@@ -148,6 +152,20 @@ The server streams the answer using **SSE (Server-Sent Events)**, a one-way live
 | `token` | One piece of the answer (sent many times) |
 | `assistant_message` | The full answer plus citations |
 | `done` | The stream is finished |
+
+### How hybrid search works
+
+Vector search finds code with a similar *meaning*, but it can miss exact names: a question about `CryptoConfig` should find `CryptoConfig.java` first. Keyword search is the opposite. DevPilot uses both:
+
+1. **Read the question.** Exact identifiers (`startIndexing`, `GithubApiClient`, `TOP_K_CHUNKS`, `app.rag.top-k`), file names (`pom.xml`) and meaningful words are extracted, and overview questions ("What is the purpose of this project?") are recognised.
+2. **Vector search** returns up to `app.rag.candidate-k` chunks whose similarity is at least `app.rag.similarity-threshold`. The question is prefixed with the short search instruction that the `mxbai-embed-large` model expects.
+3. **Keyword search** uses PostgreSQL full-text search (`simple` configuration, so code words are not changed) over the chunk text, backed by a GIN index that is created automatically at startup.
+4. **Overview questions** also get the first chunks of the root README.
+5. **Reciprocal Rank Fusion** merges the lists: a chunk found by several searches scores higher than a chunk found by one.
+6. **Local re-rank** (no extra model call): boost when the file is named in the question, when a question word appears in the path, when the path fits the topic (for example `entity/` for "data model"), and README files for overview questions. Lock, minified and generated files are penalised.
+7. The best `app.rag.top-k` chunks are sent to the model. A chunk found only by keyword search is kept only if it contains an exact name from the question, so weak matches are not shown. If nothing is left, the model is told that no relevant code was found.
+
+Set `app.rag.hybrid-enabled=false` to go back to plain vector search of the top 8 chunks, for example to compare both in the evaluation page.
 
 ### Measuring retrieval quality
 
@@ -202,7 +220,8 @@ Java_Project/
 │       └── services/
 │           ├── github/           # GitHub API client and rate limiter
 │           ├── indexing/         # File filter, chunker, indexing service
-│           ├── ai/               # Retriever, prompt builder, SSE streaming
+│           ├── ai/               # Retriever, prompt builder, conversation memory, SSE streaming
+│           │   └── retrieval/    # Hybrid search: query terms, keyword search, rank fusion, re-rank
 │           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
 │           ├── ChatService.java
 │           ├── RepoService.java
@@ -322,6 +341,14 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `app.indexing.chunk-size` | Maximum characters per chunk | `800` |
 | `app.indexing.chunk-overlap` | Characters repeated between neighbouring chunks (capped at half the chunk size) | `100` |
 | `app.github.api-delay-ms` | Small pause between GitHub requests | `50` |
+| `app.rag.hybrid-enabled` | Hybrid search; `false` means plain vector search as before | `true` |
+| `app.rag.top-k` | Maximum chunks sent to the model per question | `8` |
+| `app.rag.candidate-k` | Candidates each search returns before fusion | `24` |
+| `app.rag.similarity-threshold` | Minimum vector similarity (0 to 1) for a chunk to count as relevant | `0.45` |
+| `app.rag.rrf-k` | Reciprocal Rank Fusion constant; higher values flatten rank differences | `60` |
+| `app.rag.history-messages` | Earlier chat messages sent with each question | `6` |
+| `app.rag.history-max-chars` | Maximum total characters of those messages | `4000` |
+| `app.rag.query-prefix` | Search instruction put before the question for the embedding model (hybrid only) | `Represent this sentence for searching relevant passages:` |
 
 > **Note:** If you change the embedding model, the vector dimension changes too, and you must **re-index** your repositories.
 
@@ -372,7 +399,8 @@ Local models run on your own hardware, so speed depends on your machine.
 
 - **Slow first answer?** The model is loading into memory. Keep it loaded: `setx OLLAMA_KEEP_ALIVE "60m"` (Windows), then restart Ollama.
 - **No GPU?** Use a smaller chat model, for example `qwen2.5-coder:3b`, and change `spring.ai.ollama.chat.model`.
-- **Want faster prompts?** Lower `TOP_K_CHUNKS` in `RagSettings.java` (fewer chunks sent to the model).
+- **Want faster prompts?** Lower `app.rag.top-k` (fewer chunks sent to the model) or `app.rag.history-messages`.
+- **Tuning the similarity threshold?** Set `logging.level.com.parasparte12.javaproject.services.ai.retrieval=DEBUG` to log the similarity of every vector result, then compare runs on the evaluation page.
 - Check whether Ollama uses your GPU with `ollama ps`.
 
 ---
