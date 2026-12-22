@@ -4,8 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.springframework.ai.document.Document;
@@ -29,13 +27,13 @@ import lombok.extern.slf4j.Slf4j;
  * <p>With {@code app.rag.hybrid-enabled=true}:
  * <ol>
  *   <li>vector search (meaning) with a similarity threshold,</li>
- *   <li>keyword search (exact words and identifiers) in Postgres,</li>
+ *   <li>keyword search in Postgres, only when the question names an exact identifier or file name, and only
+ *       chunks that really contain that name are used,</li>
  *   <li>for overview questions, the first chunks of the root README,</li>
  *   <li>Reciprocal Rank Fusion of those lists, then a cheap rerank on file paths.</li>
  * </ol>
- * A chunk found only by keyword search is kept only if it contains an exact identifier or file name from the
- * question; plain word matches can only re-rank chunks that vector search already found. That keeps weak
- * chunks out, and when nothing is relevant the result is empty.
+ * Plain words never add keyword results, so weak chunks stay out; when nothing passes the similarity
+ * threshold and no exact name matches, the result is empty.
  *
  * <p>With {@code app.rag.hybrid-enabled=false} it is plain vector search of the top k, as before.
  */
@@ -50,15 +48,24 @@ public class HybridRetriever {
     private final KeywordSearch keywordSearch;
     private final RagProperties properties;
 
+    /** Uses the mode from {@code app.rag.hybrid-enabled}. */
     public List<Document> search(Repository repo, String question) {
-        if (!properties.hybridEnabled()) {
+        return search(repo, question, properties.hybridEnabled());
+    }
+
+    /** @param hybrid true for hybrid search, false for plain vector search (the evaluation can choose per run) */
+    public List<Document> search(Repository repo, String question, boolean hybrid) {
+        if (!hybrid) {
             return vectorSearch(repo, question, properties.topK(), null);
         }
 
         QueryTerms terms = QueryTerms.parse(question);
         List<Document> vector = vectorSearch(repo, withQueryPrefix(question),
                 properties.candidateK(), properties.similarityThreshold());
-        List<Document> keyword = keywordSearch.search(repo, terms, properties.candidateK());
+        // Keyword search only helps for exact names; plain words would just add noise.
+        List<Document> keyword = terms.hasExactTerms()
+                ? keywordSearch.search(repo, terms, properties.candidateK())
+                : List.of();
         List<Document> readme = terms.overview() ? keywordSearch.rootReadmeChunks(repo, README_CHUNKS) : List.of();
         if (log.isDebugEnabled()) {
             // Turn on with logging.level.com.parasparte12.javaproject.services.ai.retrieval=DEBUG to tune the threshold.
@@ -69,18 +76,25 @@ public class HybridRetriever {
         return combine(terms, vector, keyword, readme);
     }
 
-    /** Fusion, filtering and rerank. Package-private so it can be unit-tested without a database. */
+    /**
+     * Fusion and rerank. Package-private so it can be unit-tested without a database.
+     *
+     * <p>Only keyword results that really contain an exact name from the question take part in the fusion.
+     * Otherwise a chunk that merely shares a common word (such as "api" or "run") would get the bonus of a
+     * second list and push better vector results down.
+     */
     List<Document> combine(QueryTerms terms, List<Document> vector, List<Document> keyword, List<Document> readme) {
-        Map<String, Document> byId = new LinkedHashMap<>();
-        Stream.of(vector, keyword, readme).flatMap(List::stream).forEach(doc -> byId.putIfAbsent(doc.getId(), doc));
-        Set<String> trusted = Stream.of(vector, readme).flatMap(List::stream)
-                .map(Document::getId)
-                .collect(Collectors.toSet());
+        List<Document> exactKeyword = keyword.stream()
+                .filter(doc -> LocalReranker.isExactMatch(toCandidate(doc, 0), terms))
+                .toList();
 
-        List<Fused> fused = RankFusion.fuse(List.of(ids(vector), ids(keyword), ids(readme)), properties.rrfK());
+        Map<String, Document> byId = new LinkedHashMap<>();
+        Stream.of(vector, exactKeyword, readme).flatMap(List::stream)
+                .forEach(doc -> byId.putIfAbsent(doc.getId(), doc)); // vector first, so its similarity score is kept
+
+        List<Fused> fused = RankFusion.fuse(List.of(ids(vector), ids(exactKeyword), ids(readme)), properties.rrfK());
         List<Candidate> candidates = fused.stream()
                 .map(f -> toCandidate(byId.get(f.id()), f.score()))
-                .filter(c -> trusted.contains(c.id()) || LocalReranker.isExactMatch(c, terms))
                 .toList();
 
         return LocalReranker.rerank(candidates, terms, properties.rrfK()).stream()

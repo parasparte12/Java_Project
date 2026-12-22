@@ -53,10 +53,12 @@ class QueryTermsTest {
     }
 
     @Test
-    void tsQueryUsesOnlySafePrefixTerms() {
-        assertEquals("githubapiclient:* | app:* | rag:* | fetch:*",
-                QueryTerms.parse("How does GithubApiClient fetch app.rag settings?").toTsQuery()
-                        .replace(" | settings:*", ""));
+    void tsQueryUsesOnlyExactNamesAsSafePrefixTerms() {
+        assertEquals("githubapiclient:* | app:* | rag:*",
+                QueryTerms.parse("How does GithubApiClient fetch app.rag settings?").toTsQuery());
+        assertEquals("pom:* | xml:*", QueryTerms.parse("What is in pom.xml?").toTsQuery());
+        // plain words are left to vector search: they would match many unrelated chunks
+        assertEquals("", QueryTerms.parse("How are the API endpoints or routes defined?").toTsQuery());
         assertEquals("", QueryTerms.parse("how is it?").toTsQuery());
         assertTrue(QueryTerms.parse("x'); DROP TABLE users; --").toTsQuery().matches("[a-z0-9:*| ]*"));
     }

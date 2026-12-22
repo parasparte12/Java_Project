@@ -84,14 +84,15 @@ public record QueryTerms(List<String> identifiers, List<String> fileNames, List<
     }
 
     /**
-     * A Postgres {@code to_tsquery} string that matches any of the terms as a prefix, for example
-     * {@code github:* | login:*}. Only [a-z0-9] characters are used, so the string is always valid.
+     * A Postgres {@code to_tsquery} string for the exact names in the question, each matched as a prefix, for
+     * example {@code githubapiclient:* | pom:* | xml:*}. Plain words are left out on purpose: they match many
+     * unrelated chunks, and vector search already covers meaning. Empty when the question names nothing exact.
+     * Only [a-z0-9] characters are used, so the string is always valid.
      */
     public String toTsQuery() {
         Set<String> terms = new LinkedHashSet<>();
         List<String> sources = new ArrayList<>(identifiers.stream().map(id -> id.toLowerCase(Locale.ROOT)).toList());
         fileNames.forEach(name -> sources.add(name.substring(name.lastIndexOf('/') + 1)));
-        sources.addAll(words);
         for (String source : sources) {
             for (String part : NON_ALNUM.split(source.toLowerCase(Locale.ROOT))) {
                 if (part.length() >= 3 && !STOP_WORDS.contains(part)) {

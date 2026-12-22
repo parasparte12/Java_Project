@@ -11,7 +11,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param topK                how many chunks are given to the model at most
  * @param candidateK          how many candidates each search (vector, keyword) returns before fusion
  * @param similarityThreshold vector results below this cosine similarity (0..1) are dropped (hybrid only)
- * @param rrfK                the "k" of Reciprocal Rank Fusion; larger values flatten the rank differences
+ * @param rrfK                the "k" of Reciprocal Rank Fusion; larger values flatten the rank differences.
+ *                            10 keeps the vector order meaningful next to the rerank boosts
  * @param historyMessages     how many earlier chat messages are sent to the model
  * @param historyMaxChars     upper limit for the total size of those messages
  * @param queryPrefix         instruction put in front of the question before embedding it (hybrid only);
@@ -23,7 +24,7 @@ public record RagProperties(
         @DefaultValue("8") int topK,
         @DefaultValue("24") int candidateK,
         @DefaultValue("0.45") double similarityThreshold,
-        @DefaultValue("60") int rrfK,
+        @DefaultValue("10") int rrfK,
         @DefaultValue("6") int historyMessages,
         @DefaultValue("4000") int historyMaxChars,
         @DefaultValue("Represent this sentence for searching relevant passages: ") String queryPrefix) {
