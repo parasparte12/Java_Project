@@ -77,7 +77,7 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **One-click indexing** | Reads the repo, skips junk (`node_modules`, lock files, binaries), and splits code into searchable pieces. |
 | **Live progress** | Watch indexing progress in real time (files processed, chunks created). |
 | **Chat with your code** | Ask questions and get answers that stream in word by word. |
-| **Line-level citations** | Every answer shows the source file and line range (for example `services/UserService.java:12-48`) as chips that open on GitHub at those lines. |
+| **Line-level citations** | Every answer shows the source file and line range (for example `services/UserService.java:12-48`) as chips that open on GitHub at those lines. Only the relevant chunks get a chip (at most 4): the file named in the question, otherwise the files the answer mentions, otherwise the best-ranked chunks. |
 | **Re-index** | Rebuild the whole index of a ready repository with one click. |
 | **Incremental update** | The repository card and the chat page show "Update available" when GitHub has new commits. **Update index** embeds only new and changed files and removes deleted ones, instead of rebuilding everything. |
 | **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
@@ -188,6 +188,12 @@ Vector search finds code with a similar *meaning*, but it can miss exact names: 
 
    Name-word and topic boosts together are capped, so a path match can move a file up a few places but cannot beat a much better vector result. Lock, minified and generated files are penalised.
 7. The best `app.rag.top-k` chunks are sent to the model. If nothing is left, the model is told that no relevant code was found.
+8. **Citation chips** are chosen when the answer is saved, so the live answer and a reload show the same chips. Similarity scores are too close together to separate relevant from merely related chunks (on-topic candidates usually lie within 0.02 to 0.15 of the best one), so the chips follow what the question and the answer name:
+   - the question names a retrieved file (for example "What does notes-test.md say?"): only that file;
+   - otherwise the retrieved files the answer mentions, by full path, short path or file name (case does not matter, and files that were not retrieved are ignored);
+   - otherwise the best-ranked chunks.
+
+   At most `app.rag.max-citations` chips are shown. This limits only the chips: the model still gets all `app.rag.top-k` chunks, and the evaluation page (Hit@k) measures those chunks, so retrieval quality is not affected. Answers saved before this change keep the chips they were saved with.
 
 Set `app.rag.hybrid-enabled=false` to go back to plain vector search of the top 8 chunks. To compare both without a restart, use the retrieval mode choice on the evaluation page.
 
@@ -417,11 +423,13 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `app.rag.hybrid-enabled` | Hybrid search; `false` means plain vector search as before | `true` |
 | `app.rag.top-k` | Maximum chunks sent to the model per question | `8` |
 | `app.rag.candidate-k` | Candidates each search returns before fusion | `24` |
-| `app.rag.similarity-threshold` | Minimum vector similarity (0 to 1) for a chunk to count as relevant | `0.45` |
+| `app.rag.similarity-threshold` | Minimum vector similarity (0 to 1) for a chunk to count as relevant. It separates unrelated questions (best score about 0.4) from on-topic ones (about 0.6 to 0.8); it does not rank chunks within a topic | `0.55` |
 | `app.rag.rrf-k` | Reciprocal Rank Fusion constant; higher values flatten rank differences | `10` |
 | `app.rag.history-messages` | Earlier chat messages sent with each question | `6` |
 | `app.rag.history-max-chars` | Maximum total characters of those messages | `4000` |
 | `app.rag.query-prefix` | Search instruction put before the question for the embedding model (hybrid only) | `Represent this sentence for searching relevant passages:` |
+| `app.rag.max-citations` | Most citation chips shown under an answer (the model still gets all `top-k` chunks) | `4` |
+| `app.rag.citations-from-answer` | Show chips for the retrieved files the answer mentions; `false` shows the best-ranked chunks instead | `true` |
 
 > **Note:** If you change the embedding model, the vector dimension changes too, and you must **re-index** your repositories.
 

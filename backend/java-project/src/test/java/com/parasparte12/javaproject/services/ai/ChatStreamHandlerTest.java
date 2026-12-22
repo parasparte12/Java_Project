@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.parasparte12.javaproject.dto.ChatMessageResponse;
+import com.parasparte12.javaproject.dto.CitationDto;
 import com.parasparte12.javaproject.entity.ChatMessage;
 import com.parasparte12.javaproject.entity.MessageRole;
 import com.parasparte12.javaproject.repository.ChatMessageRepository;
@@ -33,8 +34,9 @@ class ChatStreamHandlerTest {
 
     private final ChatModelTokens modelTokens = mock(ChatModelTokens.class);
     private final ChatMessageRepository messages = mock(ChatMessageRepository.class);
+    private final CitationMapper citationMapper = mock(CitationMapper.class);
     private final ChatStreamHandler handler = new ChatStreamHandler(
-            modelTokens, messages, mock(CitationMapper.class), JsonMapper.builder().build());
+            modelTokens, messages, citationMapper, JsonMapper.builder().build());
 
     private final UUID sessionId = UUID.randomUUID();
     private final ChatMessageResponse userMessage = new ChatMessageResponse(
@@ -52,7 +54,8 @@ class ChatStreamHandlerTest {
 
     private void startStreaming(Flux<String> tokens) {
         when(modelTokens.stream(any(), any(), any())).thenReturn(tokens);
-        handler.stream(sessionId, userMessage, List.of(), "system", List.of(), "question");
+        handler.stream(sessionId, userMessage, new CitationSelector(List.of(), "question", 4, true),
+                "system", List.of(), "question");
     }
 
     private ChatMessage savedMessage() {
@@ -120,5 +123,17 @@ class ChatStreamHandlerTest {
 
         assertTrue(handler.stop(UUID.randomUUID()).isEmpty());
         assertTrue(handler.stop(sessionId).isPresent());
+    }
+
+    @Test
+    void savedChipsAreTheOnesChosenFromTheQuestionAndAnswer() {
+        CitationDto app = new CitationDto("src/App.java", 1, 20, "java");
+        CitationDto notes = new CitationDto("docs/notes-test.md", 1, 1, "markdown");
+        when(modelTokens.stream(any(), any(), any())).thenReturn(Flux.just("It says hello."));
+
+        handler.stream(sessionId, userMessage, new CitationSelector(List.of(app, notes),
+                "What does notes-test.md say?", 4, true), "system", List.of(), "question");
+
+        verify(citationMapper).toJson(List.of(notes));
     }
 }
