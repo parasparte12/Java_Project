@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import EvaluationDashboard from './components/dashboard/EvaluationDashboard'
 import OverviewDashboard from './components/dashboard/OverviewDashboard'
 import RepoDashboard from './components/dashboard/RepoDashboard'
 import SettingsDashboard from './components/dashboard/SettingsDashboard'
@@ -19,6 +20,7 @@ function App() {
         <Route index element={<RepoDashboard />} />
         <Route path="overview" element={<OverviewDashboard />} />
         <Route path="settings" element={<SettingsDashboard />} />
+        <Route path="repos/:repoId/evaluation" element={<EvaluationDashboard />} />
       </Route>
 
       <Route path="/chat/:repoId" element={<ChatPage />} />

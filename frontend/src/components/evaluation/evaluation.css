@@ -1,0 +1,197 @@
+/* ---------- evaluation page ---------- */
+.eval-stack {
+  display: grid;
+  max-width: 64rem;
+  gap: 1rem;
+}
+
+.eval-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: fit-content;
+  font-size: 0.8rem;
+  color: var(--shell-muted);
+  text-decoration: none;
+}
+
+.eval-back:hover {
+  color: var(--shell-fg);
+}
+
+.eval-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 1rem;
+  background: var(--dash-card);
+}
+
+.eval-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.eval-card h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.eval-card-head p,
+.eval-muted {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--shell-muted);
+}
+
+/* questions */
+.eval-question-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eval-question-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 0.625rem;
+}
+
+.eval-question-text {
+  display: grid;
+  min-width: 0;
+  gap: 0.375rem;
+}
+
+.eval-question-text p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.eval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.eval-chips .meta-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eval-keyword {
+  font-style: italic;
+}
+
+/* forms */
+.eval-form {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--shell-border);
+}
+
+.eval-form label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.eval-run-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.eval-run-form .eval-input {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.eval-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+.eval-input:focus {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 1px;
+}
+
+/* tables */
+.eval-table-wrap {
+  overflow-x: auto;
+}
+
+.eval-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.eval-table th,
+.eval-table td {
+  padding: 0.5rem 0.625rem;
+  border-bottom: 1px solid var(--shell-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.eval-table th {
+  font-weight: 600;
+  color: var(--shell-muted);
+  white-space: nowrap;
+}
+
+.eval-row {
+  cursor: pointer;
+}
+
+.eval-row:hover,
+.eval-row.is-selected {
+  background: var(--shell-hover);
+}
+
+.eval-paths {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  white-space: pre-line;
+  word-break: break-all;
+}
+
+.eval-hit,
+.eval-miss {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.eval-hit {
+  color: var(--shell-accent);
+}
+
+.eval-miss {
+  color: var(--dash-danger);
+}
