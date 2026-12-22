@@ -85,11 +85,42 @@ public class Repository {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    /**
+     * Id of the indexing run whose chunks are live in the vector store.
+     * Null for indexes built before run ids existed; those chunks are still searchable.
+     */
+    @Column(name = "active_index_run_id", length = 36)
+    private String activeIndexRunId;
+
+    /**
+     * Commit the live index was built from. Null for indexes built before change tracking existed;
+     * the next "Update index" then does a full re-index and fills it in.
+     */
+    @Column(name = "last_indexed_commit_sha", length = 64)
+    private String lastIndexedCommitSha;
+
+    /** Files the last successful run could not index (binary, unreadable or rejected by the store). */
+    @Column(name = "files_skipped")
+    private Integer filesSkipped;
+
+    /** One "path: reason" line per skipped file of the last successful run, capped in length. */
+    @Column(name = "skipped_files", columnDefinition = "TEXT")
+    private String skippedFiles;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /**
+     * True when chat can use this repository: it is READY, or it is being re-indexed
+     * and the previous index (indexedAt is set) is still in place.
+     */
+    public boolean hasSearchableIndex() {
+        return indexStatus == IndexStatus.READY
+                || (indexStatus == IndexStatus.INDEXING && indexedAt != null);
+    }
 
     @PrePersist
     void onCreate() {

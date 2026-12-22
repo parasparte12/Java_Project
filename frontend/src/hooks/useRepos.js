@@ -5,6 +5,8 @@ import { api } from "../lib/api";
 import { queryKeys } from "../lib/queryKeys";
 
 const INDEXING_POLL_MS = 2000;
+// The backend caches freshness for 2 minutes as well, so GitHub is asked rarely.
+const FRESHNESS_STALE_MS = 2 * 60_000;
 
 function hasIndexingRepos(repos) {
   return repos?.some((repo) => repo.indexStatus === "INDEXING") ?? false;
@@ -53,23 +55,62 @@ export function useIndexStatus(repoId, enabled = false) {
   });
 }
 
+/** Checks whether a READY repository's index is behind GitHub. Only runs for READY repos. */
+export function useRepoFreshness(repo) {
+  return useQuery({
+    queryKey: queryKeys.repos.freshness(repo?.id),
+    queryFn: () => api.getFreshness(repo.id),
+    enabled: repo?.indexStatus === "READY",
+    staleTime: FRESHNESS_STALE_MS,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+function onJobStarted(queryClient, repo) {
+  queryClient.setQueryData(queryKeys.repos.detail(repo.id), repo);
+  updateRepoInListCache(queryClient, repo);
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.repos.status(repo.id),
+  });
+  // the old answer ("update available") is wrong once the job finishes
+  queryClient.removeQueries({ queryKey: queryKeys.repos.freshness(repo.id) });
+}
+
+/** Full rebuild of the index. */
 export function useStartIndexing() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (repoId) => api.startIndex(repoId),
     onSuccess: (repo) => {
-      queryClient.setQueryData(queryKeys.repos.detail(repo.id), repo);
-      updateRepoInListCache(queryClient, repo);
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.repos.status(repo.id),
-      });
+      onJobStarted(queryClient, repo);
       toast.info("Indexing started", {
         description: `Indexing ${repo.fullName}…`,
       });
     },
     onError: (error) => {
       toast.error("Could not start indexing", {
+        description: error.message,
+      });
+    },
+  });
+}
+
+/** Incremental update: only new, changed and removed files. */
+export function useStartSync() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (repoId) => api.startSync(repoId),
+    onSuccess: (repo) => {
+      onJobStarted(queryClient, repo);
+      toast.info("Index update started", {
+        description: `Updating ${repo.fullName} with the latest changes…`,
+      });
+    },
+    onError: (error) => {
+      toast.error("Could not update the index", {
         description: error.message,
       });
     },

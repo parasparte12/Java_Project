@@ -58,4 +58,13 @@ public class ChatController {
         UUID userId = currentUser.require().getId();
         return chatService.streamReply(userId, id, request.content());
     }
+
+    /** Stops the answer being generated: 200 with the saved partial answer, or 204 when there was nothing to save. */
+    @PostMapping("/sessions/{id}/stop")
+    public ResponseEntity<ChatMessageResponse> stop(@PathVariable UUID id) {
+        UUID userId = currentUser.require().getId();
+        return chatService.stopReply(userId, id)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
 }

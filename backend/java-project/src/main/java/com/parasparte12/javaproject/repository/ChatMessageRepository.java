@@ -10,4 +10,6 @@ import com.parasparte12.javaproject.entity.ChatMessage;
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> {
 
     List<ChatMessage> findBySessionIdOrderByCreatedAtAsc(UUID sessionId);
+
+    boolean existsBySessionId(UUID sessionId);
 }

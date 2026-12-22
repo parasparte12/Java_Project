@@ -8,6 +8,7 @@ export const queryKeys = {
     list: () => [...queryKeys.repos.all, "list"],
     detail: (id) => [...queryKeys.repos.all, "detail", id],
     status: (id) => [...queryKeys.repos.all, "status", id],
+    freshness: (id) => [...queryKeys.repos.all, "freshness", id],
   },
   chat: {
     all: ["chat"],
@@ -17,5 +18,10 @@ export const queryKeys = {
       repositoryId,
     ],
     messages: (sessionId) => [...queryKeys.chat.all, "messages", sessionId],
+  },
+  evaluation: {
+    all: ["evaluation"],
+    questions: (repoId) => [...queryKeys.evaluation.all, "questions", repoId],
+    runs: (repoId) => [...queryKeys.evaluation.all, "runs", repoId],
   },
 };

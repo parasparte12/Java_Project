@@ -15,7 +15,7 @@ function getErrorSummary(message) {
   return `${line.slice(0, SUMMARY_LIMIT - 1)}…`;
 }
 
-export default function IndexErrorAlert({ message }) {
+export default function IndexErrorAlert({ message, title = "Indexing failed" }) {
   const [open, setOpen] = useState(false);
   const summary = getErrorSummary(message);
   const isExpandable = message.trim().length > summary.length;
@@ -24,7 +24,7 @@ export default function IndexErrorAlert({ message }) {
     <div className="dash-alert" role="alert">
       <AlertCircle size={16} />
       <div className="dash-alert-body">
-        <p className="dash-alert-title">Indexing failed</p>
+        <p className="dash-alert-title">{title}</p>
         <p className="dash-alert-text">{summary}</p>
         {isExpandable && open && <pre className="dash-alert-detail">{message}</pre>}
         {isExpandable && (

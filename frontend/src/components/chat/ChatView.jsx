@@ -7,7 +7,9 @@ import ChatComposer from "./ChatComposer";
 import ChatMessages from "./ChatMessages";
 import ChatSidebar from "./ChatSidebar";
 import IndexingState from "./IndexingState";
+import IndexUpdate from "../dashboard/IndexUpdate";
 import {
+  chatKeys,
   useChatMessages,
   useChatSessions,
   useCreateChatSession,
@@ -28,7 +30,10 @@ export default function ChatView({ repoId }) {
   const statusQuery = useRepoIndexStatus(repoId, needsPolling);
 
   const indexStatus = statusQuery.data?.indexStatus ?? repoStatus;
-  const ready = indexStatus === "READY";
+  // a re-index keeps the previous index searchable, so chat stays open while it runs
+  const indexedAt = statusQuery.data?.indexedAt ?? repo?.indexedAt;
+  const reindexing = indexStatus === "INDEXING" && Boolean(indexedAt);
+  const ready = indexStatus === "READY" || reindexing;
 
   // once /status says READY, refresh the repo so the rest of the app agrees
   useEffect(() => {
@@ -47,13 +52,16 @@ export default function ChatView({ repoId }) {
   const messagesQuery = useChatMessages(sessionId);
   const { send, stop, streaming, streamText } = useStreamChat(sessionId);
 
-  // first visit: create one chat automatically
+  // first visit: create one chat automatically. The ref stops a second call from this component;
+  // isMutating also covers a remount (for example React StrictMode or the auth check) while the first
+  // call is still running. The server reuses an empty chat as a last safety net.
   useEffect(() => {
     if (!ready || sessionsQuery.isLoading) return;
     if (
       !sessionsQuery.isSuccess ||
       (sessionsQuery.data?.length ?? 0) > 0 ||
-      autoCreateRef.current
+      autoCreateRef.current ||
+      queryClient.isMutating({ mutationKey: chatKeys.createSession(repoId) }) > 0
     ) {
       return;
     }
@@ -65,7 +73,7 @@ export default function ChatView({ repoId }) {
         autoCreateRef.current = false;
       },
     });
-  }, [ready, sessionsQuery.isLoading, sessionsQuery.isSuccess, sessionsQuery.data, createSession]);
+  }, [ready, sessionsQuery.isLoading, sessionsQuery.isSuccess, sessionsQuery.data, createSession, queryClient, repoId]);
 
   if (repoQuery.isLoading) {
     return (
@@ -102,6 +110,12 @@ export default function ChatView({ repoId }) {
           <IndexingState repo={repo} status={statusQuery.data} />
         ) : (
           <>
+            {reindexing && (
+              <p className="chat-notice" role="status">
+                Index update in progress. Answers use the previous index until it finishes.
+              </p>
+            )}
+            {indexStatus === "READY" && <IndexUpdate repo={liveRepo} variant="chat" />}
             <ChatMessages
               repo={repo}
               messages={messagesQuery.data ?? []}

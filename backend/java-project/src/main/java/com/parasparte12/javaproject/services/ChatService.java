@@ -1,6 +1,7 @@
 package com.parasparte12.javaproject.services;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -12,7 +13,6 @@ import com.parasparte12.javaproject.dto.ChatSessionResponse;
 import com.parasparte12.javaproject.dto.CreateChatSessionRequest;
 import com.parasparte12.javaproject.entity.ChatMessage;
 import com.parasparte12.javaproject.entity.ChatSession;
-import com.parasparte12.javaproject.entity.IndexStatus;
 import com.parasparte12.javaproject.entity.MessageRole;
 import com.parasparte12.javaproject.entity.Repository;
 import com.parasparte12.javaproject.exceptions.BadRequestException;
@@ -23,6 +23,9 @@ import com.parasparte12.javaproject.services.ai.ChatPromptBuilder;
 import com.parasparte12.javaproject.services.ai.ChatStreamHandler;
 import com.parasparte12.javaproject.services.ai.CitationMapper;
 import com.parasparte12.javaproject.services.ai.CodeContextRetriever;
+import com.parasparte12.javaproject.services.ai.ConversationHistory;
+import com.parasparte12.javaproject.services.ai.FollowUpRewriter;
+import com.parasparte12.javaproject.services.ai.RagProperties;
 
 import lombok.RequiredArgsConstructor;
 
@@ -44,17 +47,30 @@ public class ChatService {
     private final ChatPromptBuilder chatPromptBuilder;
     private final ChatStreamHandler chatStreamHandler;
     private final CitationMapper citationMapper;
+    private final RagProperties ragProperties;
 
     @Transactional
     public ChatSessionResponse createSession(UUID userId, CreateChatSessionRequest request) {
         Repository repo = repoService.requireOwned(request.repositoryId(), userId);
-        if (repo.getIndexStatus() != IndexStatus.READY) {
+        if (!repo.hasSearchableIndex()) {
             throw new BadRequestException("Repository must be indexed before chatting");
         }
 
         String title = request.title() != null && !request.title().isBlank()
                 ? request.title()
                 : "Chat with " + repo.getFullName();
+
+        // Reuse the newest chat if nothing was asked in it yet, so a double first visit or repeated
+        // "New chat" clicks do not leave a pile of empty chats.
+        Optional<ChatSession> emptyChat = chatSessionRepository
+                .findByUserIdAndRepositoryIdOrderByCreatedAtDesc(userId, repo.getId()).stream()
+                .findFirst()
+                .filter(latest -> !chatMessageRepository.existsBySessionId(latest.getId()));
+        if (emptyChat.isPresent()) {
+            ChatSession reused = emptyChat.get();
+            reused.setTitle(title);
+            return toSessionResponse(chatSessionRepository.save(reused));
+        }
 
         ChatSession session = ChatSession.builder()
                 .userId(userId)
@@ -90,26 +106,33 @@ public class ChatService {
     }
 
     public SseEmitter streamReply(UUID userId, UUID sessionId, String userContent) {
-        // 1. Ensure the session exists and the repo is indexed
+        // 1. Ensure the session exists and the repo has an index (a re-index may be running)
         ChatSession session = requireSession(userId, sessionId);
         Repository repo = repoService.requireOwned(session.getRepositoryId(), userId);
-        if (repo.getIndexStatus() != IndexStatus.READY) {
+        if (!repo.hasSearchableIndex()) {
             throw new BadRequestException("Repository is not ready for chat");
         }
 
-        // 2. Persist the user's message
+        // 2. Load the earlier messages (before saving the new one), then persist the user's message
+        List<ConversationHistory.Turn> earlier = chatMessageRepository
+                .findBySessionIdOrderByCreatedAtAsc(session.getId()).stream()
+                .map(m -> new ConversationHistory.Turn(m.getRole(), m.getContent()))
+                .toList();
         ChatMessage userMessage = chatMessageRepository.save(ChatMessage.builder()
                 .sessionId(session.getId())
                 .role(MessageRole.USER)
                 .content(userContent)
                 .build());
 
-        // 3. RAG retrieval - find code chunks similar to the question
-        var retrievedContext = codeContextRetriever.retrieve(repo.getId(), userContent);
+        // 3. RAG retrieval - a follow-up like "how is it stored?" is searched together with the previous question
+        String searchQuery = FollowUpRewriter.searchQuery(userContent, lastUserQuestion(earlier));
+        var retrievedContext = codeContextRetriever.retrieve(repo, searchQuery);
 
-        // 4. Build LLM prompts from retrieved context + question
+        // 4. Build LLM prompts: rules, recent conversation (bounded), retrieved context + question
         String systemPrompt = chatPromptBuilder.systemPrompt(repo.getFullName());
-        String userPrompt = chatPromptBuilder.userPrompt(retrievedContext.contextText(), userContent);
+        var history = chatPromptBuilder.historyMessages(ConversationHistory.select(
+                earlier, ragProperties.historyMessages(), ragProperties.historyMaxChars()));
+        String userPrompt = chatPromptBuilder.userPrompt(retrievedContext, userContent);
 
         // 5. Stream the model's response to the client (SSE)
         return chatStreamHandler.stream(
@@ -117,7 +140,27 @@ public class ChatService {
                 toMessageResponse(userMessage),
                 retrievedContext.citations(),
                 systemPrompt,
+                history,
                 userPrompt);
+    }
+
+    /**
+     * Stops the answer being generated in this chat and saves the text so far, marked as stopped.
+     *
+     * @return the saved partial answer, or empty when no answer was running or it had no text yet
+     */
+    public Optional<ChatMessageResponse> stopReply(UUID userId, UUID sessionId) {
+        ChatSession session = requireSession(userId, sessionId);
+        return chatStreamHandler.stop(session.getId());
+    }
+
+    private static String lastUserQuestion(List<ConversationHistory.Turn> earlier) {
+        for (int i = earlier.size() - 1; i >= 0; i--) {
+            if (earlier.get(i).role() == MessageRole.USER) {
+                return earlier.get(i).content();
+            }
+        }
+        return null;
     }
 
     private ChatSessionResponse toSessionResponse(ChatSession session) {
@@ -134,6 +177,7 @@ public class ChatService {
                 message.getRole(),
                 message.getContent(),
                 citationMapper.fromJson(message.getCitations()),
-                message.getCreatedAt());
+                message.getCreatedAt(),
+                message.isStopped());
     }
 }

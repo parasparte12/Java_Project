@@ -115,7 +115,9 @@ public class RepoService {
                 repo.getChunkCount(),
                 repo.getFilesTotal(),
                 repo.getFilesProcessed(),
-                repo.getErrorMessage());
+                repo.getErrorMessage(),
+                repo.getFilesSkipped() == null ? 0 : repo.getFilesSkipped(),
+                repo.getSkippedFiles() == null ? List.of() : repo.getSkippedFiles().lines().toList());
     }
 
     private static Long toLong(Object value) {

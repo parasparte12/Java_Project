@@ -5,6 +5,14 @@ import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
+/**
+ * Decides which files of a GitHub repository are indexed and which are skipped.
+ *
+ * <p>A file is skipped when it is inside a build or dependency folder (node_modules, target,
+ * dist and similar), when it is a lock file, a minified file or a hidden file such as .env,
+ * when a config file looks like it holds secrets, when it is larger than the size limit,
+ * or when its extension is not source code, documentation or configuration.
+ */
 @Component
 public class CodeFileFilter {
 
@@ -22,6 +30,13 @@ public class CodeFileFilter {
     private static final Set<String> SKIP_FILENAMES = Set.of(
             "package-lock.json", "yarn.lock", "pnpm-lock.yaml",
             "composer.lock", "cargo.lock", "poetry.lock");
+
+    /** Config and data files where a "secret" in the name is a warning sign. */
+    private static final Set<String> CONFIG_EXTENSIONS = Set.of(
+            "json", "yml", "yaml", "toml", "xml", "properties", "txt");
+
+    private static final Set<String> SECRET_NAME_HINTS = Set.of(
+            "secret", "credential", "password", "private-key", "private_key");
 
     public boolean isEligible(String path, long sizeBytes, long maxFileBytes) {
         if (path == null || path.isBlank()) {
@@ -42,6 +57,9 @@ public class CodeFileFilter {
         if (fileName.startsWith(".")) {
             return false;
         }
+        if (fileName.contains(".min.")) {
+            return false;
+        }
         if (sizeBytes > maxFileBytes) {
             return false;
         }
@@ -52,7 +70,11 @@ public class CodeFileFilter {
         if (dot < 0) {
             return false;
         }
-        return ALLOWED_EXTENSIONS.contains(fileName.substring(dot + 1));
+        String extension = fileName.substring(dot + 1);
+        if (!ALLOWED_EXTENSIONS.contains(extension)) {
+            return false;
+        }
+        return !(CONFIG_EXTENSIONS.contains(extension) && looksLikeSecretFile(fileName));
     }
 
     public String detectLanguage(String path) {
@@ -69,5 +91,14 @@ public class CodeFileFilter {
             return "text";
         }
         return fileName.substring(dot + 1);
+    }
+
+    private boolean looksLikeSecretFile(String fileName) {
+        for (String hint : SECRET_NAME_HINTS) {
+            if (fileName.contains(hint)) {
+                return true;
+            }
+        }
+        return false;
     }
 }
