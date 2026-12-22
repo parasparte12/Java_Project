@@ -18,4 +18,9 @@ export const queryKeys = {
     ],
     messages: (sessionId) => [...queryKeys.chat.all, "messages", sessionId],
   },
+  evaluation: {
+    all: ["evaluation"],
+    questions: (repoId) => [...queryKeys.evaluation.all, "questions", repoId],
+    runs: (repoId) => [...queryKeys.evaluation.all, "runs", repoId],
+  },
 };

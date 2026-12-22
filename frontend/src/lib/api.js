@@ -65,6 +65,40 @@
  * @property {string} createdAt
  */
 
+/**
+ * @typedef {Object} EvalQuestion
+ * @property {string} id
+ * @property {string} question
+ * @property {string[]} expectedPaths
+ * @property {string[]} keywords
+ * @property {string} createdAt
+ */
+
+/**
+ * @typedef {Object} EvalQuestionResult
+ * @property {string} question
+ * @property {string[]} expectedPaths
+ * @property {boolean} hit
+ * @property {number | null} firstHitRank
+ * @property {number} chunksReturned
+ * @property {number | null} keywordRecall
+ * @property {string[]} topPaths
+ */
+
+/**
+ * @typedef {Object} EvalRun
+ * @property {string} id
+ * @property {string} label
+ * @property {number} k
+ * @property {number} questionCount
+ * @property {number} hitAtK
+ * @property {number} mrr
+ * @property {number} avgChunks
+ * @property {number | null} keywordRecall
+ * @property {EvalQuestionResult[]} results
+ * @property {string} createdAt
+ */
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -141,4 +175,30 @@ export const api = {
     apiFetch(`/api/chat/sessions?repositoryId=${encodeURIComponent(repositoryId)}`),
   /** @returns {Promise<ChatMessage[]>} */
   getMessages: (sessionId) => apiFetch(`/api/chat/sessions/${sessionId}`),
+
+  /** @returns {Promise<EvalQuestion[]>} */
+  listEvalQuestions: (repoId) => apiFetch(`/api/repos/${repoId}/eval/questions`),
+  /**
+   * @param {{ question: string, expectedPaths: string[], keywords: string[] }} body
+   * @returns {Promise<EvalQuestion>}
+   */
+  addEvalQuestion: (repoId, body) =>
+    apiFetch(`/api/repos/${repoId}/eval/questions`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  /** @returns {Promise<void>} */
+  deleteEvalQuestion: (repoId, questionId) =>
+    apiFetch(`/api/repos/${repoId}/eval/questions/${questionId}`, { method: "DELETE" }),
+  /** @returns {Promise<{ added: number, skipped: number }>} */
+  seedEvalQuestions: (repoId) =>
+    apiFetch(`/api/repos/${repoId}/eval/questions/seed`, { method: "POST" }),
+  /** @returns {Promise<EvalRun[]>} */
+  listEvalRuns: (repoId) => apiFetch(`/api/repos/${repoId}/eval/runs`),
+  /** @returns {Promise<EvalRun>} */
+  runEvaluation: (repoId, label) =>
+    apiFetch(`/api/repos/${repoId}/eval/runs`, {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    }),
 };
