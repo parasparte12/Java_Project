@@ -2,9 +2,6 @@ package com.parasparte12.javaproject.services.ai;
 
 public final class RagSettings {
 
-    /** How many code chunks to fetch from the vector database per question. */
-    public static final int TOP_K_CHUNKS = 8;
-
     /** Max time (ms) to keep an SSE stream open while the model is responding. */
     public static final long STREAM_TIMEOUT_MS = 180_000L;
 
