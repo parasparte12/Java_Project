@@ -3,6 +3,7 @@ package com.parasparte12.javaproject.controllers;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.parasparte12.javaproject.dto.IndexStatusResponse;
 import com.parasparte12.javaproject.dto.RepositoryResponse;
 import com.parasparte12.javaproject.entity.Repository;
+import com.parasparte12.javaproject.exceptions.BadRequestException;
 import com.parasparte12.javaproject.security.CurrentUser;
 import com.parasparte12.javaproject.services.RepoService;
 import com.parasparte12.javaproject.services.indexing.IndexingService;
@@ -25,6 +27,8 @@ import lombok.RequiredArgsConstructor;
 @RequestMapping("/api/repos")
 @RequiredArgsConstructor
 public class RepoController {
+
+    private static final String QUEUE_FULL_MESSAGE = "Too many indexing jobs are waiting. Please try again in a minute.";
 
     private final CurrentUser currentUser;
     private final RepoService repoService;
@@ -50,7 +54,13 @@ public class RepoController {
     public ResponseEntity<RepositoryResponse> index(@PathVariable UUID id) {
         UUID userId = currentUser.require().getId();
         Repository repo = indexingService.startIndexing(id, userId); // validates + sets INDEXING
-        indexingService.indexAsync(id, userId);                      // background thread does the work
+        try {
+            indexingService.indexAsync(id, userId);                  // background thread does the work
+        } catch (TaskRejectedException ex) {
+            // The indexing queue is full: undo the INDEXING flag so the repo does not stay stuck.
+            indexingService.finishFailedRun(id, null, QUEUE_FULL_MESSAGE);
+            throw new BadRequestException(QUEUE_FULL_MESSAGE);
+        }
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(repoService.toResponse(repo));
     }
 
