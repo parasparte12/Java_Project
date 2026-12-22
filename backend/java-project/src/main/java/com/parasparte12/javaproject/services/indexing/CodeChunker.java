@@ -1,60 +1,65 @@
 package com.parasparte12.javaproject.services.indexing;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.IntStream;
 
 import org.springframework.ai.document.Document;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.parasparte12.javaproject.services.ai.RagSettings;
 
+/**
+ * Turns one source file into vector-store documents.
+ *
+ * <p>Each document starts with a header such as {@code // File: src/App.java (lines 10-40)}
+ * so the model can cite exact line ranges, and the same range is stored in the metadata.
+ */
 @Component
 public class CodeChunker {
 
-    private final TokenTextSplitter splitter;
+    private final LineChunker lineChunker = new LineChunker();
     private final CodeFileFilter fileFilter;
+    private final int chunkSize;
+    private final int chunkOverlap;
 
     public CodeChunker(@Value("${app.indexing.chunk-size:800}") int chunkSize,
+                       @Value("${app.indexing.chunk-overlap:100}") int chunkOverlap,
                        CodeFileFilter fileFilter) {
         this.fileFilter = fileFilter;
-        // Spring AI splits by tokens; ~4 characters per token is a reasonable default for code.
-        int chunkTokens = Math.max(50, chunkSize / 4);
-        this.splitter = TokenTextSplitter.builder().withChunkSize(chunkTokens).build();
+        this.chunkSize = chunkSize;
+        this.chunkOverlap = chunkOverlap;
     }
 
-    public List<Document> chunkFile(String repoId, String filePath, String content) {
-        if (content == null || content.isBlank()) {
-            return List.of();
-        }
+    /**
+     * @param runId id of the indexing run, stored on every chunk so a new run can
+     *              replace the old chunks only after it has finished successfully
+     */
+    public List<Document> chunkFile(String repoId, String runId, String filePath, String content) {
         String language = fileFilter.detectLanguage(filePath);
-        String header = "// File: " + filePath + "\n";
-        Document source = new Document(header + content, baseMetadata(repoId, filePath, language));
+        List<LineChunker.Chunk> chunks = lineChunker.split(content, chunkSize, chunkOverlap);
 
-        List<Document> split = splitter.apply(List.of(source));
-        return IntStream.range(0, split.size())
-                .mapToObj(i -> withChunkIndex(split.get(i), repoId, filePath, language, i))
-                .toList();
+        List<Document> documents = new ArrayList<>(chunks.size());
+        for (int i = 0; i < chunks.size(); i++) {
+            LineChunker.Chunk chunk = chunks.get(i);
+            String header = "// File: %s (lines %d-%d)\n".formatted(filePath, chunk.startLine(), chunk.endLine());
+            documents.add(new Document(header + chunk.text(), metadata(repoId, runId, filePath, language, i, chunk)));
+        }
+        return documents;
     }
 
-    private static Map<String, Object> baseMetadata(String repoId, String filePath, String language) {
+    private static Map<String, Object> metadata(String repoId, String runId, String filePath, String language,
+                                                int chunkIndex, LineChunker.Chunk chunk) {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put(RagSettings.METADATA_REPO_ID, repoId);
-        metadata.put("filePath", filePath);
-        metadata.put("language", language);
-        return metadata;
-    }
-
-    private static Document withChunkIndex(Document chunk, String repoId, String filePath,
-                                           String language, int chunkIndex) {
-        Map<String, Object> metadata = new HashMap<>(chunk.getMetadata());
-        metadata.put(RagSettings.METADATA_REPO_ID, repoId);
+        metadata.put(RagSettings.METADATA_RUN_ID, runId);
         metadata.put("filePath", filePath);
         metadata.put("language", language);
         metadata.put("chunkIndex", chunkIndex);
-        return new Document(chunk.getText(), metadata);
+        metadata.put("startLine", chunk.startLine());
+        metadata.put("endLine", chunk.endLine());
+        return metadata;
     }
 }

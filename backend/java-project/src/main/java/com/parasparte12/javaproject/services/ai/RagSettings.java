@@ -11,6 +11,9 @@ public final class RagSettings {
     /** Metadata key stored on each embedded document (must match CodeChunker). */
     public static final String METADATA_REPO_ID = "repoId";
 
+    /** Metadata key with the id of the indexing run that created the chunk. */
+    public static final String METADATA_RUN_ID = "indexRunId";
+
     private RagSettings() {
     }
 }
