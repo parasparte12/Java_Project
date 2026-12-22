@@ -274,14 +274,61 @@ cd Java_Project
 
 ### 3. Add your secrets
 
-Create a `.env` file in the project root (it is git-ignored):
+All secrets live in a `.env` file in the project root. It is git-ignored; only the placeholder file `.env.example` is committed.
 
-```env
-POSTGRES_PASSWORD=choose-a-strong-password
+```powershell
+Copy-Item .env.example .env
 ```
 
-Then provide the GitHub client ID and secret as environment variables. The exact names are in
-`backend/java-project/src/main/resources/application.properties` (see [Configuration](#configuration)).
+Open `.env` and fill in:
+
+| Variable | Value |
+|---|---|
+| `POSTGRES_PASSWORD` | Any strong password. Docker uses it to create the database, the backend uses it to connect. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From the OAuth app of step 2. |
+| `TOKEN_ENCRYPTOR_PASSWORD` | A long random string. Encrypts the GitHub tokens stored in the database. |
+| `TOKEN_ENCRYPTOR_SALT` | Exactly 16 hex characters. |
+| `OLLAMA_CHAT_MODEL` | Optional, default `qwen2.5:7b`. |
+| `COOKIE_SECURE` | Optional, default `false`. Set `true` only when the app is served over HTTPS. |
+
+Generate the encryptor password and salt in PowerShell:
+
+```powershell
+# Password: 32 random bytes as Base64
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+
+# Salt: 8 random bytes as 16 hex characters
+-join ([Security.Cryptography.RandomNumberGenerator]::GetBytes(8) | ForEach-Object { $_.ToString("x2") })
+```
+
+> **Warning:** Keep the encryptor password and salt once chosen. If they change, stored GitHub tokens can no longer be decrypted and users must sign in again.
+
+Docker Compose reads `.env` automatically. Spring Boot does not, so the backend needs the variables passed in. In VS Code, add an `envFile` to `.vscode/launch.json` (the `.vscode` folder is git-ignored):
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "DevPilot backend",
+      "request": "launch",
+      "mainClass": "com.parasparte12.javaproject.JavaProjectApplication",
+      "projectName": "java-project",
+      "envFile": "${workspaceFolder}/.env"
+    }
+  ]
+}
+```
+
+To run from a PowerShell terminal instead, load `.env` into the current session first (from the project root):
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object {
+  $name, $value = $_ -split '=', 2
+  Set-Item "env:$name" $value
+}
+```
 
 ### 4. Start the database
 
