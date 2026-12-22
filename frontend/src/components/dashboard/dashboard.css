@@ -387,6 +387,11 @@
   gap: 0.5rem;
 }
 
+.repo-links {
+  display: flex;
+  gap: 0.75rem;
+}
+
 .repo-progress {
   display: grid;
   gap: 0.375rem;

@@ -1,13 +1,14 @@
 import {
   ArrowRight,
   ExternalLink,
+  Gauge,
   GitBranch,
   Lock,
   MessageSquare,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { getRepoProgress, useStartIndexing } from "../../hooks/useRepos";
 import { cn } from "../../lib/utils";
@@ -107,15 +108,23 @@ export default function RepoCard({ repo }) {
       </div>
 
       <div className="repo-card-foot">
-        <a
-          className="repo-link"
-          href={repo.htmlUrl || `https://github.com/${repo.fullName}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <ExternalLink size={14} />
-          GitHub
-        </a>
+        <div className="repo-links">
+          <a
+            className="repo-link"
+            href={repo.htmlUrl || `https://github.com/${repo.fullName}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <ExternalLink size={14} />
+            GitHub
+          </a>
+          {(isReady || (isIndexing && repo.indexedAt)) && (
+            <Link className="repo-link" to={`/dashboard/repos/${repo.id}/evaluation`}>
+              <Gauge size={14} />
+              Evaluate
+            </Link>
+          )}
+        </div>
 
         <div className="repo-actions">
           {isReady && (
