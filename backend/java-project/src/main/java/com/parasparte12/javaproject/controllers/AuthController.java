@@ -11,6 +11,7 @@ import com.parasparte12.javaproject.dto.UserResponse;
 import com.parasparte12.javaproject.entity.User;
 import com.parasparte12.javaproject.security.AppUserPrincipal;
 import com.parasparte12.javaproject.security.CurrentUser;
+import com.parasparte12.javaproject.services.UserService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -20,16 +21,18 @@ import lombok.RequiredArgsConstructor;
 public class AuthController {
 
     private final CurrentUser currentUser;
+    private final UserService userService;
 
     @GetMapping("/login-url")
     public Map<String, String> loginUrl() {
         return Map.of("url", "/oauth2/authorization/github");
     }
 
+    /** Reads the user from the database, so a login session whose user no longer exists gets a 401. */
     @GetMapping("/me")
     public ResponseEntity<UserResponse> me() {
         AppUserPrincipal principal = currentUser.require();
-        User user = principal.getUser();
+        User user = userService.requiredUser(principal.getUser().getId());
         return ResponseEntity.ok(new UserResponse(
                 user.getId(),
                 user.getGithubId(),

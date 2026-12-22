@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.parasparte12.javaproject.entity.User;
+import com.parasparte12.javaproject.exceptions.UnauthorizedException;
 import com.parasparte12.javaproject.repository.UserRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -41,9 +42,14 @@ public class UserService {
         return userRepository.save(user);
     }
 
+    /**
+     * The signed-in user. The login session can outlive the user row (for example after a database reset),
+     * so a missing user is "not signed in" (401, the frontend sends you to the login page), not a server error.
+     */
     @Transactional(readOnly = true)
     public User requiredUser(UUID id) {
-        return userRepository.findById(id).orElseThrow(() -> new RuntimeException("User not found"));
+        return userRepository.findById(id)
+                .orElseThrow(() -> new UnauthorizedException("Your account was not found. Please sign in again."));
     }
 
     public String decryptAccessToken(User user) {
