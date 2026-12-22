@@ -78,7 +78,8 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 | **Live progress** | Watch indexing progress in real time (files processed, chunks created). |
 | **Chat with your code** | Ask questions and get answers that stream in word by word. |
 | **Line-level citations** | Every answer shows the source file and line range (for example `services/UserService.java:12-48`) as chips that open on GitHub at those lines. |
-| **Re-index** | Rebuild the index of a ready repository with one click to pick up new code. |
+| **Re-index** | Rebuild the whole index of a ready repository with one click. |
+| **Incremental update** | The repository card and the chat page show "Update available" when GitHub has new commits. **Update index** embeds only new and changed files and removes deleted ones, instead of rebuilding everything. |
 | **Safe re-index** | The old index stays in use until the new one is complete. If a re-index fails, the previous index keeps working and the card shows "Last re-index failed". You can keep chatting while a re-index runs. |
 | **Retrieval evaluation** | Store test questions per repository with the files they should find, run them through retrieval and compare runs (hit@k, MRR, average chunks, keyword recall). A button adds 8 default questions. |
 | **Restart recovery** | If the backend stops during indexing, the repository is marked as interrupted on the next start so it can be retried. |
@@ -112,13 +113,27 @@ flowchart LR
 ```
 
 1. You click **Index**. The server replies immediately and keeps working in the background.
-2. It downloads the repo's files from GitHub, skipping `node_modules`, lock files, huge or binary files.
+2. It reads the file list of the latest commit from GitHub and downloads the files, skipping `node_modules`, lock files, huge or binary files.
 3. Each file is cut into small **chunks** along line boundaries. Every chunk remembers its line range and starts with a header such as `// File: src/App.java (lines 10-40)`, so answers can cite exact lines.
 4. Each chunk is converted into a list of numbers (an **embedding**) that captures its *meaning*.
 5. Those numbers are stored in **pgvector**, a vector search extension for PostgreSQL.
 6. The dashboard polls the status and unlocks chat when it's **READY**.
 
 **Safe re-indexing.** Every indexing run gets its own id, and every chunk stores the id of the run that created it. Search only uses the chunks of the repository's active run. A new run becomes active only after it finished successfully, and only then are the old chunks deleted. If a run fails, its own chunks are removed and the previous index is left untouched. Indexing runs on a small background pool of two threads, and a double click on Index cannot start two runs.
+
+### Keeping the index up to date
+
+Every index remembers the commit it was built from and, for each file, the Git **blob SHA** (a fingerprint of the file content). This is stored in the `last_indexed_commit_sha` column and the `indexed_files` table.
+
+- **Checking for changes** (`GET /api/repos/{id}/freshness`): one small GitHub call returns the latest commit SHA of the default branch. Only when it differs does a second call read the file tree, which already contains every blob SHA, so the number of changed files is known without downloading any file. Answers are cached for `app.indexing.freshness-cache-seconds` (2 minutes), and the frontend asks at most every 2 minutes, only for ready repositories.
+- **Update index** (`POST /api/repos/{id}/sync`) compares the tree with `indexed_files`:
+  - unchanged files are skipped;
+  - new and changed files are downloaded and embedded;
+  - removed files (or files the filter now skips) lose their chunks.
+- **Same safety rules as a full run.** The new chunks are stored first under the update's own run id, which search ignores. When all files are done, one database transaction deletes the old chunks of the changed and removed files, moves the new chunks into the live run, and updates `indexed_files` and the commit SHA. If the update fails or the backend restarts, only the update's own chunks are removed and the previous index keeps working.
+- If there is no new commit, the update finishes at once without reading the tree.
+- A repository indexed before change tracking has no file list yet, so its first update is a full re-index that fills it in. **Re-index** always rebuilds everything and also refreshes the file list.
+- A file that cannot be downloaded is skipped and picked up by the next update after a new commit.
 
 ### Step 2 — Chatting
 
@@ -220,13 +235,13 @@ Java_Project/
 │       ├── config/               # Security, CORS, crypto, async executor
 │       ├── controllers/          # Auth, Repo, Chat REST endpoints
 │       ├── dto/                  # Request / response records
-│       ├── entity/               # User, Repository, ChatSession, ChatMessage, EvalQuestion, EvalRun
+│       ├── entity/               # User, Repository, IndexedFile, ChatSession, ChatMessage, EvalQuestion, EvalRun
 │       ├── exceptions/           # Global error handling
 │       ├── repository/           # Spring Data JPA repositories
 │       ├── security/             # OAuth2 user service, current user
 │       └── services/
 │           ├── github/           # GitHub API client and rate limiter
-│           ├── indexing/         # File filter, chunker, indexing service
+│           ├── indexing/         # File filter, chunker, indexing and incremental sync, freshness check
 │           ├── ai/               # Retriever, prompt builder, conversation memory, SSE streaming
 │           │   └── retrieval/    # Hybrid search: query terms, keyword search, rank fusion, re-rank
 │           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
@@ -394,6 +409,7 @@ Main settings live in `backend/java-project/src/main/resources/application.prope
 | `app.indexing.max-file-bytes` | Skip files larger than this | `102400` |
 | `app.indexing.chunk-size` | Maximum characters per chunk | `800` |
 | `app.indexing.chunk-overlap` | Characters repeated between neighbouring chunks (capped at half the chunk size) | `100` |
+| `app.indexing.freshness-cache-seconds` | How long a freshness answer from GitHub is reused per repository | `120` |
 | `app.github.api-delay-ms` | Small pause between GitHub requests | `50` |
 | `app.rag.hybrid-enabled` | Hybrid search; `false` means plain vector search as before | `true` |
 | `app.rag.top-k` | Maximum chunks sent to the model per question | `8` |
@@ -424,7 +440,9 @@ All endpoints need a logged-in session (cookie), except login.
 |---|---|---|
 | GET | `/api/repos?refresh=true` | List repos (sync from GitHub) |
 | GET | `/api/repos/{id}` | One repo |
-| POST | `/api/repos/{id}/index` | Start indexing (returns immediately) |
+| POST | `/api/repos/{id}/index` | Start a full re-index (returns immediately) |
+| POST | `/api/repos/{id}/sync` | Start an incremental update: only new, changed and removed files (returns immediately) |
+| GET | `/api/repos/{id}/freshness` | Whether the index is behind GitHub: `UP_TO_DATE`, `BEHIND` (with `changedFiles`), `UNTRACKED`, `NOT_INDEXED`, `INDEXING` or `UNKNOWN` |
 | GET | `/api/repos/{id}/status` | Indexing progress |
 
 **Chat**
@@ -477,7 +495,7 @@ Local models run on your own hardware, so speed depends on your machine.
 
 - [x] Line numbers in citations (jump to the exact lines)
 - [ ] Save partial answers when you press **Stop**
-- [ ] Re-index only changed files (incremental indexing)
+- [x] Re-index only changed files (incremental indexing)
 - [ ] Rename and delete chat sessions
 - [ ] Syntax highlighting in code blocks
 - [ ] Deployment guide (Docker for the whole stack)
