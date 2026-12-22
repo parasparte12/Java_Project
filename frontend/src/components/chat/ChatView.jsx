@@ -28,7 +28,10 @@ export default function ChatView({ repoId }) {
   const statusQuery = useRepoIndexStatus(repoId, needsPolling);
 
   const indexStatus = statusQuery.data?.indexStatus ?? repoStatus;
-  const ready = indexStatus === "READY";
+  // a re-index keeps the previous index searchable, so chat stays open while it runs
+  const indexedAt = statusQuery.data?.indexedAt ?? repo?.indexedAt;
+  const reindexing = indexStatus === "INDEXING" && Boolean(indexedAt);
+  const ready = indexStatus === "READY" || reindexing;
 
   // once /status says READY, refresh the repo so the rest of the app agrees
   useEffect(() => {
@@ -102,6 +105,11 @@ export default function ChatView({ repoId }) {
           <IndexingState repo={repo} status={statusQuery.data} />
         ) : (
           <>
+            {reindexing && (
+              <p className="chat-notice" role="status">
+                Re-indexing in progress. Answers use the previous index until it finishes.
+              </p>
+            )}
             <ChatMessages
               repo={repo}
               messages={messagesQuery.data ?? []}

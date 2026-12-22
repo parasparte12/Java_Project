@@ -458,3 +458,13 @@ a.chat-chip:hover {
     max-height: 220px;
   }
 }
+
+/* re-index notice */
+.chat-notice {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 0.85rem;
+  color: var(--muted-foreground, #888);
+  background: var(--muted, rgba(127, 127, 127, 0.12));
+  border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.2));
+}
