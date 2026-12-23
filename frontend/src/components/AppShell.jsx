@@ -5,7 +5,7 @@ import { LogOut, Settings } from "lucide-react";
 import { useCurrentUser, useLogout } from "../hooks/useAuth";
 import { dashboardNavGroups, isDashboardNavActive } from "../lib/dashboardNav";
 import { cn } from "../lib/utils";
-import DevPilotIcon from "./DevPilotIcon";
+import RepoLensIcon from "./RepoLensIcon";
 import ModeToggle from "./ModeToggle";
 import SidebarTrigger from "./SidebarTrigger";
 import UserAvatar from "./UserAvatar";
@@ -50,9 +50,9 @@ export function AppShell({
       <div className="app-shell">
         <aside className={cn("shell-sidebar", collapsed && "is-collapsed")}>
           <Link to="/dashboard" className="shell-brand">
-            <DevPilotIcon className="shell-brand-icon" />
+            <RepoLensIcon className="shell-brand-icon" />
             <span>
-              <span className="shell-brand-name">DevPilot</span>
+              <span className="shell-brand-name">RepoLens</span>
               <span className="shell-brand-tagline">Chat with your code</span>
             </span>
           </Link>
