@@ -87,7 +87,7 @@ class HybridRetrieverTest {
                 doc("j1", "src/main/java/demo/RepoService.java", "class RepoService"),
                 doc("j2", "src/main/java/demo/ChatService.java", "class ChatService"),
                 doc("j3", "src/main/java/demo/UserService.java", "class UserService")));
-        when(keywordSearch.rootReadmeChunks(repo, 3)).thenReturn(List.of(doc("readme", "README.md", "# DevPilot")));
+        when(keywordSearch.rootReadmeChunks(repo, 3)).thenReturn(List.of(doc("readme", "README.md", "# RepoLens")));
         HybridRetriever retriever = new HybridRetriever(vectorStore, keywordSearch, properties(true, 8));
 
         List<Document> result = retriever.search(repo, "What is the purpose of this project?");
