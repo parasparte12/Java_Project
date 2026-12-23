@@ -22,14 +22,17 @@ Answers are grounded in your actual files and come with clickable citations — 
 ## Table of Contents
 
 - [What is RepoLens?](#what-is-repolens)
-- [Quick start](#quick-start)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [How it works (in simple words)](#how-it-works-in-simple-words)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
+- [Design decisions](#design-decisions)
+- [Evaluation results](#evaluation-results)
+- [Quick start](#quick-start)
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [API overview](#api-overview)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
 - [Performance tips](#performance-tips)
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
@@ -47,29 +50,23 @@ Ever opened a big repository and wondered *"where is login handled?"* or *"how d
 
 ---
 
-## Quick start
+## Screenshots
 
-For Windows PowerShell, with Java 21, Node.js, Docker Desktop and Ollama installed. The full walkthrough is in [Getting started](#getting-started).
+<div align="center">
 
-```powershell
-# 1. Clone the project
-git clone https://github.com/parasparte12/Java_Project.git; cd Java_Project
+<img src="docs/screenshots/01-landing.png" alt="RepoLens landing page" width="850" />
 
-# 2. Create your .env, then fill in the values (see "3. Add your secrets" below)
-Copy-Item .env.example .env
+*Landing page: sign in with GitHub to get started.*
 
-# 3. Start PostgreSQL 16 with pgvector on port 5433
-docker compose up -d postgres
+<img src="docs/screenshots/02-workspace.png" alt="RepoLens workspace with indexed repositories" width="850" />
 
-# 4. Download the chat model and the embedding model
-ollama pull qwen2.5:7b; ollama pull mxbai-embed-large
+*Workspace: indexed repositories with their chunk count, and an "Update available" notice when GitHub has new commits.*
 
-# 5. Run the backend (port 8080) and, in a second terminal, the frontend (port 5173)
-cd backend/java-project; .\mvnw.cmd spring-boot:run
-cd frontend; npm install; npm run dev
-```
+<img src="docs/screenshots/03-chat-citations.png" alt="RepoLens chat answer with citation chips" width="850" />
 
-The backend needs the variables from `.env` in its environment. Load them first as shown in [3. Add your secrets](#3-add-your-secrets). Then open **http://localhost:5173** and sign in with GitHub.
+*Chat: a streamed answer with citation chips that open the cited lines on GitHub.*
+
+</div>
 
 ---
 
@@ -103,6 +100,26 @@ The backend needs the variables from `.env` in its environment. Load them first 
 ## How it works (in simple words)
 
 RepoLens uses a technique called **RAG — Retrieval-Augmented Generation**. In plain English: *"before the AI answers, we first look up the relevant pieces of your code and show them to it."*
+
+```mermaid
+flowchart TD
+    subgraph Indexing
+        GH["GitHub repository"] --> FC["Filter and chunk with line numbers"]
+        FC --> EM["Embeddings (Ollama mxbai-embed-large)"]
+        EM --> DB[("Postgres + pgvector")]
+    end
+    subgraph Chat
+        Q["Question"] --> HR["Hybrid retrieval: vector + exact-identifier keyword + re-rank"]
+        HR --> PR["Prompt with chat history"]
+        PR --> LM["Local model qwen2.5:7b"]
+        LM --> AN["Streamed answer with citation chips"]
+    end
+    DB --> HR
+```
+
+Indexing runs in the background when you click **Index** or **Update index**. RepoLens reads the file tree from GitHub, skips files that are not worth searching, and cuts every file into chunks along line boundaries, so each chunk knows its line range. Each chunk is turned into an embedding of 1024 numbers by `mxbai-embed-large` and stored in Postgres with pgvector. A question is searched by meaning and, when it names an exact class, file or setting, also by keyword, and the results are re-ranked. The best chunks, the last few chat messages and the question go to `qwen2.5:7b`, and the answer streams back with chips that link to the cited lines on GitHub.
+
+The steps below explain each part in more detail.
 
 ### Step 1 — Indexing (done once per repo)
 
@@ -234,7 +251,7 @@ The **Overview** link on a repository card opens a page that explains the reposi
 The answer can only be as good as the code chunks that retrieval finds. The **Evaluate** link on a repository card opens a page to measure this without calling the chat model:
 
 1. Add test questions, each with the file paths a good answer should be based on (for example `src/auth/LoginService.java`, or a folder such as `src/auth/`). **Add default questions** creates up to 8 common questions (purpose, entry point, build tool, authentication, configuration, tests, data model, API routes) with files picked from the index.
-2. Choose the retrieval mode, **Hybrid search** or **Vector only (baseline)**, and click **Run evaluation** with a label such as `baseline`. Every question goes through the same retrieval that chat uses. Both modes run on the same questions, so the two runs can be compared side by side.
+2. Choose the retrieval mode, **Hybrid search (vector + keyword + re-rank)** or **Vector only (baseline, top 8)**, and click **Run evaluation** with a label such as `baseline`. Every question goes through the same retrieval that chat uses. Both modes run on the same questions, so the two runs can be compared side by side.
 3. Compare runs in the table:
    - **Hit@k**: share of questions where an expected file is among the top k chunks.
    - **MRR** (mean reciprocal rank): 1.000 when the first chunk is always from an expected file, 0.500 when it is usually the second.
@@ -242,61 +259,71 @@ The answer can only be as good as the code chunks that retrieval finds. The **Ev
    - **Keyword recall**: share of the optional keywords found in the retrieved text.
 4. Click a run to see each question: the rank of the first correct file and the top files with the vector similarity of their best chunk.
 
----
-
-## Tech stack
-
-**Backend** (`backend/java-project`)
-- Java 21, Spring Boot 4.1, Maven
-- Spring Security with GitHub OAuth2 (session cookie)
-- Spring Data JPA, PostgreSQL 16
-- **Spring AI 2.0** — chat client, embeddings, pgvector vector store
-- Ollama: `qwen2.5:7b` (chat) and `mxbai-embed-large` (embeddings, 1024 dimensions)
-- Lombok, Jakarta Validation
-
-**Frontend** (`frontend`)
-- React 19 + Vite (plain JavaScript / JSX)
-- React Router, TanStack Query
-- `react-markdown` + `remark-gfm`, `lucide-react`, `sonner` (toasts), `next-themes`
-
-**Infrastructure**
-- Docker Compose for PostgreSQL with pgvector
+The results for this repository are in [Evaluation results](#evaluation-results).
 
 ---
 
-## Project structure
+## Design decisions
 
-```text
-Java_Project/
-├── .github/workflows/ci.yml      # CI: backend tests, frontend lint and build
-├── docker-compose.yml            # PostgreSQL + pgvector
-├── backend/java-project/
-│   ├── pom.xml
-│   └── src/main/java/com/parasparte12/javaproject/
-│       ├── config/               # Security, CORS, crypto, async executor
-│       ├── controllers/          # Auth, Repo, Chat REST endpoints
-│       ├── dto/                  # Request / response records
-│       ├── entity/               # User, Repository, IndexedFile, RepoOverview, ChatSession, ChatMessage, EvalQuestion, EvalRun
-│       ├── exceptions/           # Global error handling
-│       ├── repository/           # Spring Data JPA repositories
-│       ├── security/             # OAuth2 user service, current user
-│       └── services/
-│           ├── github/           # GitHub API client and rate limiter
-│           ├── indexing/         # File filter, chunker, indexing and incremental sync, freshness check
-│           ├── ai/               # Retriever, prompt builder, conversation memory, SSE streaming
-│           │   └── retrieval/    # Hybrid search: query terms, keyword search, rank fusion, re-rank
-│           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
-│           ├── overview/         # Repository facts, overview prompt, Mermaid validation, overview job
-│           ├── ChatService.java
-│           ├── RepoService.java
-│           └── UserService.java
-└── frontend/src/
-    ├── components/               # AppShell, dashboard, chat, evaluation and overview UI
-    ├── hooks/                    # useAuth, useRepos, useChat, useEvaluation, useOverview
-    ├── lib/                      # API client, SSE stream reader, helpers
-    ├── pages/                    # Landing, Login, Dashboard, Chat
-    └── provider/                 # Query, Theme, RequireAuth
+1. **Line-based chunks.** Files are cut at line boundaries (at most 800 characters per chunk, with 100 characters of overlap), and every chunk stores its line range. That is what lets a citation chip open the exact lines on GitHub. The price is that a long method can be split over two chunks.
+2. **Hybrid retrieval.** Vector search alone ranks files by similar meaning, so a question about `CryptoConfig` can rank a related config file above `CryptoConfig.java` itself. Exact names are therefore also searched with PostgreSQL full-text search, both lists are merged with Reciprocal Rank Fusion, and a small re-rank boosts files that the question names.
+3. **Safe re-index with a run id.** Every indexing run tags its chunks with its own id, and the repository switches to the new run only after it has finished. A failed run removes only its own chunks, so the old index stays and keeps answering questions.
+4. **Incremental sync by file blob SHA.** The GitHub file tree already holds a fingerprint (blob SHA) for every file. Comparing it with the stored one shows which files are new, changed or removed, so only those are downloaded and embedded. Embedding is the slowest step, so this saves most of the time.
+5. **Local model.** Ollama keeps the code on your own machine and costs nothing, but a 7B model is less accurate than large hosted models: an answer can miss details, and the overview diagram can be incomplete. A larger local model can be set with `OLLAMA_CHAT_MODEL`, and a hosted model could be configured later through Spring AI.
+6. **Repository overview: facts by code, words by the model.** Languages, modules, build files, top-level folders and entry points are collected by plain code from the file tree, so they are always correct. The model only writes the short summary and the diagram from those facts, and the diagram is validated before it is shown.
+
+---
+
+## Evaluation results
+
+Measured on this repository (Java_Project) with 16 questions: 8 overview-style questions and 8 that name an exact class, file or setting. Only retrieval is measured, not the written answer.
+
+- **Hit@8**: the expected file is among the top 8 chunks.
+- **MRR** (mean reciprocal rank): the average of 1 / rank of the first correct file.
+
+| Retrieval mode | Hit@8 | MRR |
+|---|---|---|
+| Vector only | 14 / 16 (87.5%) | 0.55 |
+| Hybrid | 15 / 16 (93.8%) | 0.68 |
+
+| Question type | Vector Hit@8 | Vector MRR | Hybrid Hit@8 | Hybrid MRR |
+|---|---|---|---|---|
+| Overview-style (8) | 7 / 8 | 0.49 | 8 / 8 | 0.75 |
+| Exact-name (8) | 7 / 8 | 0.61 | 7 / 8 | 0.62 |
+
+**Notes**
+
+- Hybrid search helps most on broad questions: the correct file moves up, which shows in the higher MRR.
+- One question, "Which files are skipped when a repository is indexed?", misses in both modes, because the question and the file use different words.
+- This is a small set on one repository (two runs of 8 questions, combined). It shows a trend; it is not a benchmark.
+
+**How to reproduce:** open the **Evaluate** page of an indexed repository, click **Add default questions** (or add your own), then run the evaluation once with **Vector only (baseline, top 8)** and once with **Hybrid search (vector + keyword + re-rank)**, and compare the two runs.
+
+---
+
+## Quick start
+
+For Windows PowerShell, with Java 21, Node.js, Docker Desktop and Ollama installed. The full walkthrough is in [Getting started](#getting-started).
+
+```powershell
+# 1. Clone the project
+git clone https://github.com/parasparte12/Java_Project.git; cd Java_Project
+
+# 2. Create your .env, then fill in the values (see "3. Add your secrets" below)
+Copy-Item .env.example .env
+
+# 3. Start PostgreSQL 16 with pgvector on port 5433
+docker compose up -d postgres
+
+# 4. Download the chat model and the embedding model
+ollama pull qwen2.5:7b; ollama pull mxbai-embed-large
+
+# 5. Run the backend (port 8080) and, in a second terminal, the frontend (port 5173)
+cd backend/java-project; .\mvnw.cmd spring-boot:run
+cd frontend; npm install; npm run dev
 ```
+
+The backend needs the variables from `.env` in its environment. Load them first as shown in [3. Add your secrets](#3-add-your-secrets). Then open **http://localhost:5173** and sign in with GitHub.
 
 ---
 
@@ -514,6 +541,63 @@ All endpoints need a logged-in session (cookie), except login.
 |---|---|---|
 | GET | `/api/repos/{id}/overview` | The stored overview: `status` (`NONE`, `RUNNING` or `READY`), facts, summary, validated diagram, commit and `outOfDate` |
 | POST | `/api/repos/{id}/overview` | Start generating the overview in the background (returns immediately; one job per repository at a time) |
+
+---
+
+## Tech stack
+
+**Backend** (`backend/java-project`)
+- Java 21, Spring Boot 4.1, Maven
+- Spring Security with GitHub OAuth2 (session cookie)
+- Spring Data JPA, PostgreSQL 16
+- **Spring AI 2.0** — chat client, embeddings, pgvector vector store
+- Ollama: `qwen2.5:7b` (chat) and `mxbai-embed-large` (embeddings, 1024 dimensions)
+- Lombok, Jakarta Validation
+
+**Frontend** (`frontend`)
+- React 19 + Vite (plain JavaScript / JSX)
+- React Router, TanStack Query
+- `react-markdown` + `remark-gfm`, `lucide-react`, `sonner` (toasts), `next-themes`
+
+**Infrastructure**
+- Docker Compose for PostgreSQL with pgvector
+
+---
+
+## Project structure
+
+```text
+Java_Project/
+├── .github/workflows/ci.yml      # CI: backend tests, frontend lint and build
+├── docker-compose.yml            # PostgreSQL + pgvector
+├── docs/screenshots/             # Images used in this README
+├── backend/java-project/
+│   ├── pom.xml
+│   └── src/main/java/com/parasparte12/javaproject/
+│       ├── config/               # Security, CORS, crypto, async executor
+│       ├── controllers/          # Auth, Repo, Chat REST endpoints
+│       ├── dto/                  # Request / response records
+│       ├── entity/               # User, Repository, IndexedFile, RepoOverview, ChatSession, ChatMessage, EvalQuestion, EvalRun
+│       ├── exceptions/           # Global error handling
+│       ├── repository/           # Spring Data JPA repositories
+│       ├── security/             # OAuth2 user service, current user
+│       └── services/
+│           ├── github/           # GitHub API client and rate limiter
+│           ├── indexing/         # File filter, chunker, indexing and incremental sync, freshness check
+│           ├── ai/               # Retriever, prompt builder, conversation memory, SSE streaming
+│           │   └── retrieval/    # Hybrid search: query terms, keyword search, rank fusion, re-rank
+│           ├── evaluation/       # Retrieval metrics, default questions, evaluation service
+│           ├── overview/         # Repository facts, overview prompt, Mermaid validation, overview job
+│           ├── ChatService.java
+│           ├── RepoService.java
+│           └── UserService.java
+└── frontend/src/
+    ├── components/               # AppShell, dashboard, chat, evaluation and overview UI
+    ├── hooks/                    # useAuth, useRepos, useChat, useEvaluation, useOverview
+    ├── lib/                      # API client, SSE stream reader, helpers
+    ├── pages/                    # Landing, Login, Dashboard, Chat
+    └── provider/                 # Query, Theme, RequireAuth
+```
 
 ---
 
