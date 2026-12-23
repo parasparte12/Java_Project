@@ -39,7 +39,7 @@ class LocalRerankerTest {
         List<Candidate> candidates = List.of(
                 candidate("java", "src/main/java/App.java", "class App", 1.0),
                 candidate("frontend-readme", "frontend/README.md", "# Frontend", 0.6), // 0.6 + 0.5 beats 1.0
-                candidate("readme", "README.md", "# DevPilot", 0.5));
+                candidate("readme", "README.md", "# RepoLens", 0.5));
 
         assertEquals(List.of("readme", "frontend-readme", "java"),
                 order(LocalReranker.rerank(candidates, terms, RRF_K)));
