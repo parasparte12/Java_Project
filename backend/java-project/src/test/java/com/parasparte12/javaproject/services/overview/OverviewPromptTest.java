@@ -39,7 +39,7 @@ class OverviewPromptTest {
     @Test
     void summaryAndMermaidBlockAreSeparated() {
         String output = """
-                1. **SUMMARY:** DevPilot lets you chat with a GitHub repository.
+                1. **SUMMARY:** RepoLens lets you chat with a GitHub repository.
                 It has a Spring Boot backend and a React frontend.
 
                 2. Mermaid flowchart:
@@ -51,7 +51,7 @@ class OverviewPromptTest {
 
         OverviewPrompt.Parsed parsed = OverviewPrompt.parse(output);
 
-        assertEquals("DevPilot lets you chat with a GitHub repository. It has a Spring Boot backend and a React frontend.",
+        assertEquals("RepoLens lets you chat with a GitHub repository. It has a Spring Boot backend and a React frontend.",
                 parsed.summary());
         assertEquals("flowchart LR\n  UI[Frontend] --> API[Backend]", parsed.mermaid());
     }

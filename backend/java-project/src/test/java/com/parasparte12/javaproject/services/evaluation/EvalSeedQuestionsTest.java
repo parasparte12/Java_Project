@@ -13,7 +13,7 @@ import com.parasparte12.javaproject.services.evaluation.EvalSeedQuestions.Seed;
 
 class EvalSeedQuestionsTest {
 
-    /** A small Spring Boot + React project, similar to DevPilot itself. */
+    /** A small Spring Boot + React project, similar to RepoLens itself. */
     private static final List<String> PATHS = List.of(
             "README.md",
             "frontend/README.md",

@@ -27,7 +27,7 @@ jobs:
           cache-dependency-path: backend/java-project/pom.xml
 
       # Unit tests only: they need no Postgres and no Ollama.
-      # contextLoads stays skipped because DEVPILOT_IT is not set.
+      # contextLoads stays skipped because REPOLENS_IT is not set.
       # mvnw is not stored as executable in git, so the runner's Maven is used.
       - name: Run tests
         run: mvn -B test

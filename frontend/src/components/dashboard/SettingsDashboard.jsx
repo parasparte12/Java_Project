@@ -25,7 +25,7 @@ export default function SettingsDashboard() {
           <section className="settings-card">
             <div>
               <h2>Account</h2>
-              <p>The GitHub identity DevPilot uses.</p>
+              <p>The GitHub identity RepoLens uses.</p>
             </div>
             <div className="settings-user">
               <UserAvatar user={user} className="settings-avatar" />
@@ -43,7 +43,7 @@ export default function SettingsDashboard() {
           <section className="settings-card">
             <div>
               <h2>Appearance</h2>
-              <p>Choose how DevPilot looks.</p>
+              <p>Choose how RepoLens looks.</p>
             </div>
             <div className="settings-row">
               <label htmlFor="dark-mode" className="settings-label">
@@ -64,7 +64,7 @@ export default function SettingsDashboard() {
           <section className="settings-card">
             <div>
               <h2>Session</h2>
-              <p>Sign out of DevPilot on this device.</p>
+              <p>Sign out of RepoLens on this device.</p>
             </div>
             <div>
               <button

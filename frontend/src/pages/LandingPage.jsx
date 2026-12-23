@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 
 import BrandMark from "../components/BrandMark";
-import DevPilotIcon from "../components/DevPilotIcon";
+import RepoLensIcon from "../components/RepoLensIcon";
 import ModeToggle from "../components/ModeToggle";
 import { getGithubLoginUrl } from "../lib/api";
 import "./LandingPage.css";
@@ -49,9 +49,9 @@ export default function LandingPage() {
 
       <main className="landing-main">
         <section className="landing-hero">
-          <DevPilotIcon className="landing-logo" />
+          <RepoLensIcon className="landing-logo" />
           <div className="landing-hero-text">
-            <h1 className="landing-title">DevPilot</h1>
+            <h1 className="landing-title">RepoLens</h1>
             <p className="landing-subtitle">
               Connect GitHub, index any repository, and chat with your codebase
               using retrieval-augmented answers and citations.

@@ -1,6 +1,6 @@
 <div align="center">
 
-# DevPilot — AI Codebase Assistant
+# RepoLens — AI Codebase Assistant
 
 **Connect your GitHub, index any repository, and chat with your code.**
 Answers are grounded in your actual files and come with clickable citations — and everything runs on **local, free AI models** (Ollama). No paid API keys.
@@ -21,9 +21,8 @@ Answers are grounded in your actual files and come with clickable citations — 
 
 ## Table of Contents
 
-- [What is DevPilot?](#what-is-devpilot)
+- [What is RepoLens?](#what-is-repolens)
 - [Quick start](#quick-start)
-- [Screenshots](#screenshots)
 - [Features](#features)
 - [How it works (in simple words)](#how-it-works-in-simple-words)
 - [Tech stack](#tech-stack)
@@ -38,11 +37,11 @@ Answers are grounded in your actual files and come with clickable citations — 
 
 ---
 
-## What is DevPilot?
+## What is RepoLens?
 
 Ever opened a big repository and wondered *"where is login handled?"* or *"how does this flow work?"*
 
-**DevPilot** lets you ask those questions in plain English. You sign in with GitHub, pick a repository, and DevPilot reads it for you. Then you chat with it, and every answer points back to the exact files it used.
+**RepoLens** lets you ask those questions in plain English. You sign in with GitHub, pick a repository, and RepoLens reads it for you. Then you chat with it, and every answer points back to the exact files it used.
 
 > Think of it as **ChatGPT that has read your code** — but running on your own machine.
 
@@ -71,29 +70,6 @@ cd frontend; npm install; npm run dev
 ```
 
 The backend needs the variables from `.env` in its environment. Load them first as shown in [3. Add your secrets](#3-add-your-secrets). Then open **http://localhost:5173** and sign in with GitHub.
-
----
-
-## Screenshots
-
-<div align="center">
-
-### Landing page
-<img src="docs/screenshots/landing.png" alt="DevPilot landing page" width="850" />
-
-### Sign in with GitHub
-<img src="docs/screenshots/login.png" alt="DevPilot login page" width="850" />
-
-### Your repositories (sync, index, chat)
-<img src="docs/screenshots/repositories.png" alt="DevPilot repositories dashboard" width="850" />
-
-### Chat with your code (streamed answers + source citations)
-<img src="docs/screenshots/chat.png" alt="DevPilot chat with citations" width="850" />
-
-### Settings
-<img src="docs/screenshots/settings.png" alt="DevPilot settings page" width="850" />
-
-</div>
 
 ---
 
@@ -126,7 +102,7 @@ The backend needs the variables from `.env` in its environment. Load them first 
 
 ## How it works (in simple words)
 
-DevPilot uses a technique called **RAG — Retrieval-Augmented Generation**. In plain English: *"before the AI answers, we first look up the relevant pieces of your code and show them to it."*
+RepoLens uses a technique called **RAG — Retrieval-Augmented Generation**. In plain English: *"before the AI answers, we first look up the relevant pieces of your code and show them to it."*
 
 ### Step 1 — Indexing (done once per repo)
 
@@ -203,7 +179,7 @@ The server streams the answer using **SSE (Server-Sent Events)**, a one-way live
 
 ### How hybrid search works
 
-Vector search finds code with a similar *meaning*, but it can miss exact names: a question about `CryptoConfig` should find `CryptoConfig.java` first. Keyword search is the opposite. DevPilot uses both:
+Vector search finds code with a similar *meaning*, but it can miss exact names: a question about `CryptoConfig` should find `CryptoConfig.java` first. Keyword search is the opposite. RepoLens uses both:
 
 1. **Read the question.** Exact identifiers (`startIndexing`, `GithubApiClient`, `TOP_K_CHUNKS`, `app.rag.top-k`), file names (`pom.xml`) and meaningful words are extracted, and overview questions ("What is the purpose of this project?") are recognised.
 2. **Vector search** returns up to `app.rag.candidate-k` chunks whose similarity is at least `app.rag.similarity-threshold`. The question is prefixed with the short search instruction that the `mxbai-embed-large` model expects.
@@ -294,7 +270,6 @@ The answer can only be as good as the code chunks that retrieval finds. The **Ev
 Java_Project/
 ├── .github/workflows/ci.yml      # CI: backend tests, frontend lint and build
 ├── docker-compose.yml            # PostgreSQL + pgvector
-├── docs/screenshots/             # Images used in this README
 ├── backend/java-project/
 │   ├── pom.xml
 │   └── src/main/java/com/parasparte12/javaproject/
@@ -393,7 +368,7 @@ Docker Compose reads `.env` automatically. Spring Boot does not, so the backend 
   "configurations": [
     {
       "type": "java",
-      "name": "DevPilot backend",
+      "name": "RepoLens backend",
       "request": "launch",
       "mainClass": "com.parasparte12.javaproject.JavaProjectApplication",
       "projectName": "java-project",
@@ -457,7 +432,7 @@ cd backend/java-project
 ./mvnw test
 ```
 
-The unit tests need no database and no Ollama. The full application test (`contextLoads`) starts the whole app, so it only runs when Postgres and Ollama are up, the variables from `.env` are set, and `DEVPILOT_IT=true` is set as well.
+The unit tests need no database and no Ollama. The full application test (`contextLoads`) starts the whole app, so it only runs when Postgres and Ollama are up, the variables from `.env` are set, and `REPOLENS_IT=true` is set as well.
 
 ---
 

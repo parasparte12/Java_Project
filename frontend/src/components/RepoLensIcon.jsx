@@ -1,4 +1,4 @@
-export default function DevPilotIcon({ className }) {
+export default function RepoLensIcon({ className }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
       <rect width="32" height="32" rx="10" fill="#0d9488" />
