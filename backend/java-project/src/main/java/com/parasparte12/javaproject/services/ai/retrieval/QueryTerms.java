@@ -39,7 +39,7 @@ public record QueryTerms(List<String> identifiers, List<String> fileNames, List<
     /** Product names written in CamelCase that are words, not code identifiers. */
     private static final Set<String> NOT_IDENTIFIERS = Set.of(
             "github", "gitlab", "javascript", "typescript", "postgresql", "mysql", "mongodb", "oauth",
-            "graphql", "youtube", "linkedin", "devpilot", "intellij", "vscode", "macos", "iphone");
+            "graphql", "youtube", "linkedin", "repolens", "intellij", "vscode", "macos", "iphone");
 
     private static final Set<String> STOP_WORDS = Set.of(
             "what", "which", "where", "when", "why", "how", "who", "whom", "does", "did", "the", "this", "that",
